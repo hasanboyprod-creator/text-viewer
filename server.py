@@ -665,6 +665,11 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         query = urllib.parse.parse_qs(parsed.query)
+        # Vercel funksiyaga /api/index manzilini beradi; asl yo'l vercel.json'da __route sifatida keladi
+        if "__route" in query:
+            route = query.pop("__route")[0] or "/"
+            if route == "/" or route.startswith("/api/"):
+                path = route.rstrip("/") if route != "/" else "/"
         self._out_cookies, self._user = [], None
         try:
             # cookie bilan kelgan POST/DELETE boshqa saytdan bo'lmasin (CSRF)
