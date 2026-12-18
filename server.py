@@ -124,7 +124,10 @@ def http_json(method, url, headers=None, body=None, timeout=60, raw=False):
 
 # --------------------------------------------------------------- supabase
 def sb_headers(extra=None):
-    h = {"apikey": SUPABASE_KEY, "Authorization": f"Bearer {SUPABASE_KEY}"}
+    h = {"apikey": SUPABASE_KEY}
+    # Eski JWT kalitlar (eyJ...) Authorization'da ham yuboriladi; yangi sb_secret_ kalitlar faqat apikey'da.
+    if not SUPABASE_KEY.startswith("sb_"):
+        h["Authorization"] = f"Bearer {SUPABASE_KEY}"
     h.update(extra or {})
     return h
 

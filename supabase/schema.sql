@@ -30,6 +30,10 @@ create index if not exists documents_doc_type_idx   on public.documents (doc_typ
 -- RLS yoqilgan va siyosat yo'q => anon kalit bilan hech kim o'qiy olmaydi.
 alter table public.documents enable row level security;
 
+-- Yangi loyihalarda jadvalga huquq avtomatik berilmaydi: faqat server roliga beramiz.
+grant select, insert, update, delete on public.documents to service_role;
+revoke all on public.documents from anon, authenticated;
+
 -- Yuklangan asl fayllar uchun yopiq (private) bucket
 insert into storage.buckets (id, name, public)
 values ('documents', 'documents', false)
