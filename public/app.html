@@ -252,7 +252,7 @@
 </head>
 <body>
 <header class="top">
-  <a class="brand" href="/"><span class="mark"></span>Hujjat tahlilchisi</a>
+  <a class="brand" href="/app"><span class="mark"></span>Hujjat tahlilchisi</a>
   <div class="stats">
     <div class="stat">Hujjatlar <b id="sTotal">0</b></div>
     <div class="stat">Hajm <b id="sSize">0 KB</b></div>
@@ -450,25 +450,31 @@ async function openDoc(id) {
 }
 
 // ---------- upload ----------
-const STAGES = ["Fayl yuborilmoqda…", "Matn o'qilmoqda…", "Sun'iy intellekt tahlil qilmoqda…", "Ma'lumotlar tartiblanmoqda…", "Bazaga saqlanmoqda…"];
-function readAsBase64(file) {
-  return new Promise((ok, fail) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = () => fail(r.error); r.readAsDataURL(file); });
-}
+const STAGES = ["Matn o'qilmoqda…", "Sun'iy intellekt tahlil qilmoqda…", "Ma'lumotlar tartiblanmoqda…", "Bazaga saqlanmoqda…"];
 async function upload(file) {
   const job = document.createElement("div");
   job.className = "job";
-  job.innerHTML = `<div class="n">${esc(file.name)}</div><div class="s"><span class="st">${STAGES[0]}</span><span class="tm">0s</span></div><div class="bar"><i></i></div>`;
+  job.innerHTML = `<div class="n">${esc(file.name)}</div><div class="s"><span class="st">Fayl yuklanmoqda…</span><span class="tm">0s</span></div><div class="bar"><i></i></div>`;
   $("#queue").prepend(job);
   const t0 = Date.now();
+  let analyzingSince = 0;
   const timer = setInterval(() => {
-    const sec = Math.round((Date.now() - t0) / 1000);
-    $(".tm", job).textContent = sec + "s";
-    $(".st", job).textContent = STAGES[Math.min(STAGES.length - 2, Math.floor(sec / 6))];
+    $(".tm", job).textContent = Math.round((Date.now() - t0) / 1000) + "s";
+    if (analyzingSince) {
+      const sec = (Date.now() - analyzingSince) / 1000;
+      $(".st", job).textContent = STAGES[Math.min(STAGES.length - 2, Math.floor(sec / 5))];
+    }
   }, 1000);
+  const json = (body) => ({ method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
   try {
     if (file.size > maxMb * 1048576) throw new Error(`Fayl ${maxMb} MB dan katta`);
-    const data = await readAsBase64(file);
-    const doc = await api("/api/documents", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ fileName: file.name, mimeType: file.type, data }) });
+    // 1) joy ajratish  2) faylni to'g'ridan-to'g'ri Supabase Storage'ga yuklash  3) tahlil
+    const up = await api("/api/uploads", json({ fileName: file.name, mimeType: file.type, size: file.size }));
+    const put = await fetch(up.uploadUrl, { method: "PUT", headers: { "Content-Type": up.mimeType }, body: file });
+    if (!put.ok) throw new Error("Faylni yuklab bo'lmadi (" + put.status + ")");
+    analyzingSince = Date.now();
+    $(".st", job).textContent = STAGES[0];
+    const doc = await api("/api/documents", json({ path: up.path, fileName: file.name, mimeType: up.mimeType }));
     clearInterval(timer);
     $(".st", job).textContent = "Tayyor ✓";
     job.classList.add("out"); job.addEventListener("animationend", () => job.remove());

@@ -7,6 +7,7 @@ Gemini undagi asosiy ma'lumotlarni ajratib oladi -> natija Supabase
 jadvaliga yoziladi. Faqat Python standart kutubxonasi ishlatiladi.
 
 Ishga tushirish:  python3 server.py   (sozlamalar .env faylida)
+Vercel'da:        api/index.py shu fayldagi Handler'ni ishlatadi (vercel.json ga qarang).
 """
 
 import base64
@@ -31,7 +32,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 ROOT = Path(__file__).resolve().parent
-STATIC_DIR = ROOT / "static"
+STATIC_DIR = ROOT / "public"
 
 
 # ----------------------------------------------------------------- config
@@ -51,6 +52,8 @@ load_env(ROOT / ".env")
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
 GEMINI_TIMEOUT = int(os.environ.get("GEMINI_TIMEOUT", "120"))
+# Barcha urinishlar uchun umumiy vaqt (Vercel funksiyasi limitidan kichik bo'lsin)
+GEMINI_TOTAL_BUDGET = int(os.environ.get("GEMINI_TOTAL_BUDGET", "240"))
 GEMINI_FALLBACK_MODELS = [
     m.strip() for m in os.environ.get("GEMINI_FALLBACK_MODELS", "gemini-3.1-flash-lite,gemini-flash-latest").split(",") if m.strip()
 ]
@@ -146,9 +149,16 @@ def require_supabase():
         )
 
 
-def sb_upload(path: str, content: bytes, mime: str) -> None:
+def sb_sign_upload(path: str) -> str:
+    """Brauzer faylni to'g'ridan-to'g'ri Storage'ga yuklashi uchun bir martalik havola (2 soat)."""
+    url = f"{SUPABASE_URL}/storage/v1/object/upload/sign/{SUPABASE_BUCKET}/{urllib.parse.quote(path)}"
+    res = http_json("POST", url, sb_headers(), {})
+    return f"{SUPABASE_URL}/storage/v1{res['url']}"
+
+
+def sb_download(path: str) -> bytes:
     url = f"{SUPABASE_URL}/storage/v1/object/{SUPABASE_BUCKET}/{urllib.parse.quote(path)}"
-    http_json("POST", url, sb_headers({"Content-Type": mime, "x-upsert": "true"}), content, timeout=120)
+    return http_json("GET", url, sb_headers(), timeout=120, raw=True)
 
 
 def sb_signed_url(path: str, expires=3600) -> str:
@@ -291,11 +301,15 @@ def gemini_extract(content: bytes, mime: str, file_name: str):
     # Model band bo'lsa (429/503) qayta urinamiz, keyin zaxira modellarga o'tamiz.
     models = [GEMINI_MODEL] + [m for m in GEMINI_FALLBACK_MODELS if m != GEMINI_MODEL]
     last_err = None
+    deadline = time.time() + GEMINI_TOTAL_BUDGET
     for model in models:
         for attempt in range(2):
+            remaining = deadline - time.time()
+            if remaining < 5:
+                raise AppError("Sun'iy intellekt hozir juda band. Birozdan keyin qayta urinib ko'ring.", 503)
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
             try:
-                res = http_json("POST", url, {"x-goog-api-key": GEMINI_API_KEY}, body, timeout=GEMINI_TIMEOUT)
+                res = http_json("POST", url, {"x-goog-api-key": GEMINI_API_KEY}, body, timeout=min(GEMINI_TIMEOUT, remaining))
                 return parse_gemini(res), model
             except AppError as e:
                 last_err = e
@@ -422,28 +436,60 @@ def auth_logout(access_token: str) -> None:
 
 
 # ----------------------------------------------------------- core actions
-def process_upload(uid: str, payload: dict) -> dict:
-    require_supabase()
-    file_name = (payload.get("fileName") or "fayl").strip()[:200]
-    try:
-        content = base64.b64decode(payload.get("data") or "", validate=True)
-    except Exception:
-        raise AppError("Fayl ma'lumoti noto'g'ri (base64).")
-    if not content:
-        raise AppError("Fayl bo'sh.")
-    if len(content) > MAX_FILE_MB * 1024 * 1024:
-        raise AppError(f"Fayl hajmi {MAX_FILE_MB} MB dan oshmasligi kerak.")
+SUPPORTED_TYPES = GEMINI_NATIVE_TYPES | {DOCX_TYPE, XLSX_TYPE}
 
-    mime = (payload.get("mimeType") or "").lower() or mimetypes.guess_type(file_name)[0] or ""
+
+def normalize_mime(mime: str, file_name: str) -> str:
+    mime = (mime or "").lower().strip()
     if mime == "image/jpg":
         mime = "image/jpeg"
     if mime in ("", "application/octet-stream"):
         mime = mimetypes.guess_type(file_name)[0] or "application/octet-stream"
+    return mime
 
+
+def clean_name(payload: dict) -> str:
+    return (payload.get("fileName") or "fayl").strip()[:200] or "fayl"
+
+
+def create_upload(uid: str, payload: dict) -> dict:
+    """1-qadam: fayl uchun joy ajratib, brauzerga yuklash havolasini beradi.
+    (Fayl serverdan o'tmaydi — Vercel'ning 4.5 MB so'rov chegarasi muammo bo'lmaydi.)"""
+    require_supabase()
+    file_name = clean_name(payload)
+    mime = normalize_mime(payload.get("mimeType"), file_name)
+    size = int(payload.get("size") or 0)
+    if mime not in SUPPORTED_TYPES:
+        raise AppError(f"Bu fayl turi qo'llab-quvvatlanmaydi: {mime}")
+    if size <= 0:
+        raise AppError("Fayl bo'sh.")
+    if size > MAX_FILE_MB * 1024 * 1024:
+        raise AppError(f"Fayl hajmi {MAX_FILE_MB} MB dan oshmasligi kerak.")
     safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", file_name) or "fayl"
-    storage_path = f"{uid}/{datetime.now(timezone.utc):%Y/%m/%d}/{uuid.uuid4().hex}_{safe_name}"
+    path = f"{uid}/{datetime.now(timezone.utc):%Y/%m/%d}/{uuid.uuid4().hex}_{safe_name}"
+    return {"path": path, "uploadUrl": sb_sign_upload(path), "mimeType": mime}
 
-    sb_upload(storage_path, content, mime)
+
+STORAGE_PATH_RE = re.compile(r"^[0-9a-f-]{36}/\d{4}/\d{2}/\d{2}/[0-9a-f]{32}_[A-Za-z0-9._-]+$")
+
+
+def process_upload(uid: str, payload: dict) -> dict:
+    """2-qadam: Storage'ga yuklangan faylni o'qib, tahlil qiladi va bazaga yozadi."""
+    require_supabase()
+    file_name = clean_name(payload)
+    storage_path = payload.get("path") or ""
+    if not STORAGE_PATH_RE.match(storage_path) or not storage_path.startswith(uid + "/"):
+        raise AppError("Fayl yo'li noto'g'ri.", 403)
+    try:
+        content = sb_download(storage_path)
+    except AppError:
+        raise AppError("Yuklangan fayl topilmadi. Qayta yuklab ko'ring.", 404)
+    if not content:
+        raise AppError("Fayl bo'sh.")
+    if len(content) > MAX_FILE_MB * 1024 * 1024:
+        sb_remove(storage_path)
+        raise AppError(f"Fayl hajmi {MAX_FILE_MB} MB dan oshmasligi kerak.")
+    mime = normalize_mime(payload.get("mimeType"), file_name)
 
     row = {
         "user_id": uid,
@@ -545,9 +591,13 @@ class Handler(BaseHTTPRequestHandler):
             pass
         return {k: v.value for k, v in c.items()}
 
+    def is_https(self):
+        return (self.headers.get("X-Forwarded-Proto") or "").split(",")[0].strip() == "https"
+
     def queue_cookie(self, name, value, max_age):
+        secure = "; Secure" if self.is_https() else ""
         self._out_cookies.append(
-            f"{name}={value}; Path=/; Max-Age={max_age}; HttpOnly; SameSite=Lax"
+            f"{name}={value}; Path=/; Max-Age={max_age}; HttpOnly; SameSite=Lax{secure}"
         )
 
     def set_session(self, session):
@@ -604,9 +654,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def read_json(self):
         length = int(self.headers.get("Content-Length") or 0)
-        limit = MAX_FILE_MB * 1024 * 1024 * 4 // 3 + 64 * 1024
-        if length > limit:
-            raise AppError(f"So'rov juda katta (maks. {MAX_FILE_MB} MB).", 413)
+        if length > 256 * 1024:
+            raise AppError("So'rov juda katta.", 413)
         try:
             return json.loads(self.rfile.read(length) or b"{}")
         except json.JSONDecodeError:
@@ -622,11 +671,11 @@ class Handler(BaseHTTPRequestHandler):
             if method != "GET" and not self.same_origin():
                 raise AppError("Ruxsat etilmagan so'rov manbasi.", 403)
 
-            # ---- sahifalar
-            if method == "GET" and path in ("/", "/index.html"):
-                return self.serve_static("/index.html") if self.current_user() else self.redirect("/login")
-            if method == "GET" and path in ("/login", "/login.html"):
-                return self.redirect("/") if self.current_user() else self.serve_static("/login.html")
+            # ---- sahifalar (Vercel'da /app va /login CDN'dan beriladi, "/" esa shu yerga keladi)
+            if method == "GET" and path == "/":
+                return self.redirect("/app" if self.current_user() else "/login")
+            if method == "GET" and path in ("/app", "/login"):
+                return self.serve_static(path + ".html")
 
             # ---- auth
             if path.startswith("/api/auth/"):
@@ -665,6 +714,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(stats(uid))
             if method == "GET" and path == "/api/documents":
                 return self.send_json(list_documents(uid, query.get("q", [""])[0]))
+            if method == "POST" and path == "/api/uploads":
+                return self.send_json(create_upload(uid, self.read_json()), 201)
             if method == "POST" and path == "/api/documents":
                 return self.send_json(process_upload(uid, self.read_json()), 201)
 
