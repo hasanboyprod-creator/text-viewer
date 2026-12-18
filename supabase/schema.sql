@@ -4,6 +4,7 @@ create extension if not exists pgcrypto;
 
 create table if not exists public.documents (
   id             uuid primary key default gen_random_uuid(),
+  user_id        uuid references auth.users(id) on delete cascade,  -- hujjat egasi
   created_at     timestamptz not null default now(),
   file_name      text not null,
   mime_type      text,
@@ -25,6 +26,7 @@ create table if not exists public.documents (
 
 create index if not exists documents_created_at_idx on public.documents (created_at desc);
 create index if not exists documents_doc_type_idx   on public.documents (doc_type);
+create index if not exists documents_user_idx       on public.documents (user_id, created_at desc);
 
 -- Jadval faqat server (service_role kaliti) orqali ishlatiladi.
 -- RLS yoqilgan va siyosat yo'q => anon kalit bilan hech kim o'qiy olmaydi.

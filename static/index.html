@@ -4,244 +4,499 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hujjat tahlilchisi</title>
+<link rel="stylesheet" href="/styles.css">
 <style>
-  :root {
-    --bg: #f5f6f8; --panel: #fff; --ink: #1c1f24; --muted: #68707d; --line: #e3e6eb;
-    --accent: #2f6fed; --accent-soft: #eaf1ff; --danger: #c93a3a; --ok: #1f8a5b;
-    --radius: 10px; --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* ---------- top bar ---------- */
+  .top {
+    position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 22px;
+    padding: 14px clamp(16px, 3vw, 32px);
+    background: rgba(6, 7, 11, 0.55); border-bottom: 1px solid var(--border);
+    backdrop-filter: blur(20px) saturate(150%); -webkit-backdrop-filter: blur(20px) saturate(150%);
+    animation: drop 0.7s var(--ease) both;
   }
-  @media (prefers-color-scheme: dark) {
-    :root { --bg: #14161a; --panel: #1c1f25; --ink: #e8eaee; --muted: #9aa2ae; --line: #2c3038;
-            --accent: #6c9bff; --accent-soft: #1f2a40; }
+  @keyframes drop { from { transform: translateY(-100%); opacity: 0; } }
+  .stats { display: flex; gap: 8px; margin-left: auto; }
+  .stat {
+    display: flex; align-items: baseline; gap: 7px; padding: 7px 13px; border-radius: 11px;
+    border: 1px solid var(--border); background: var(--surface); font-size: 12.5px; color: var(--muted);
   }
-  * { box-sizing: border-box; }
-  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
-  header { padding: 18px 28px; border-bottom: 1px solid var(--line); background: var(--panel); display: flex; align-items: center; gap: 16px; }
-  header h1 { font-size: 18px; margin: 0; }
-  header .status { margin-left: auto; font-size: 13px; color: var(--muted); display: flex; gap: 14px; }
-  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; background: var(--danger); }
-  .dot.on { background: var(--ok); }
-  main { display: grid; grid-template-columns: 360px 1fr; gap: 20px; padding: 20px 28px; max-width: 1400px; margin: 0 auto; }
-  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
-  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
-  .drop { padding: 26px 18px; text-align: center; border: 2px dashed var(--line); border-radius: var(--radius); cursor: pointer; transition: .15s; }
-  .drop:hover, .drop.over { border-color: var(--accent); background: var(--accent-soft); }
-  .drop strong { display: block; margin-bottom: 4px; }
-  .drop small { color: var(--muted); }
-  .side { display: flex; flex-direction: column; gap: 14px; }
-  .queue { display: flex; flex-direction: column; gap: 6px; }
-  .qitem { font-size: 13px; padding: 8px 10px; border-radius: 8px; background: var(--accent-soft); display: flex; gap: 8px; align-items: center; }
-  .qitem.err { background: #fbe9e9; color: var(--danger); }
-  @media (prefers-color-scheme: dark) { .qitem.err { background: #3a2020; } }
-  .spinner { width: 14px; height: 14px; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; flex: none; }
-  @keyframes spin { to { transform: rotate(360deg); } }
-  .search { width: 100%; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); font: inherit; }
-  .list { max-height: calc(100vh - 360px); min-height: 200px; overflow: auto; }
-  .row { padding: 11px 14px; border-bottom: 1px solid var(--line); cursor: pointer; }
-  .row:last-child { border-bottom: 0; }
-  .row:hover { background: var(--accent-soft); }
-  .row.active { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent); }
-  .row .t { font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .row .m { font-size: 12px; color: var(--muted); }
-  .tag { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); margin-right: 6px; }
-  .empty { padding: 40px 20px; color: var(--muted); text-align: center; }
-  .detail { padding: 24px 28px; min-height: 400px; }
-  .detail h2 { margin: 6px 0 4px; font-size: 22px; }
-  .meta { color: var(--muted); font-size: 13px; display: flex; flex-wrap: wrap; gap: 4px 14px; }
-  .actions { margin: 14px 0 6px; display: flex; gap: 8px; flex-wrap: wrap; }
-  button { font: inherit; font-size: 13px; padding: 7px 13px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; }
-  button:hover { border-color: var(--accent); }
-  button.danger { color: var(--danger); }
-  section { margin-top: 22px; }
-  section h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px; }
-  .summary { font-size: 15.5px; }
-  table { border-collapse: collapse; width: 100%; font-size: 14px; }
-  td, th { border-bottom: 1px solid var(--line); padding: 7px 10px; text-align: left; vertical-align: top; }
-  th { color: var(--muted); font-weight: 500; }
-  .kv td:first-child { color: var(--muted); width: 34%; }
-  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-  .chip { font-size: 13px; padding: 3px 10px; border: 1px solid var(--line); border-radius: 99px; }
-  .ent { display: grid; grid-template-columns: 140px 1fr; gap: 8px 12px; align-items: start; }
-  .ent > div:nth-child(odd) { color: var(--muted); font-size: 13px; padding-top: 3px; }
-  pre { white-space: pre-wrap; word-break: break-word; font: 13px/1.55 var(--mono); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 14px; max-height: 420px; overflow: auto; margin: 0; }
-  .preview img { max-width: 100%; max-height: 380px; border-radius: 8px; border: 1px solid var(--line); }
-  .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 8px; font-size: 14px; opacity: 0; transition: .2s; pointer-events: none; }
-  .toast.show { opacity: 1; }
-  .warn { padding: 12px 14px; border-radius: 8px; background: #fff6df; color: #7a5a00; font-size: 14px; }
-  @media (prefers-color-scheme: dark) { .warn { background: #3a3218; color: #f0d68a; } }
+  .stat b { color: var(--text); font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  @media (max-width: 760px) { .stats { display: none; } .who-txt { display: none; } }
+
+  .user { position: relative; }
+  .user > button {
+    display: flex; align-items: center; gap: 10px; padding: 4px 12px 4px 4px; border-radius: 99px;
+    border: 1px solid var(--border); background: var(--surface); cursor: pointer; transition: border-color 0.2s, background 0.2s;
+  }
+  .user > button:hover { border-color: var(--border-strong); background: var(--surface-2); }
+  .avatar {
+    width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center;
+    background: var(--grad); font-size: 13px; font-weight: 600; color: #fff;
+    box-shadow: 0 0 0 2px rgba(255,255,255,0.08), 0 6px 18px -6px rgba(124,92,255,0.9);
+  }
+  .who-txt { font-size: 13.5px; font-weight: 500; max-width: 160px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .menu {
+    position: absolute; right: 0; top: calc(100% + 10px); width: 260px; padding: 8px;
+    transform-origin: top right; transform: scale(0.94) translateY(-6px); opacity: 0; pointer-events: none;
+    transition: transform 0.3s var(--spring), opacity 0.2s;
+    background: rgba(16, 18, 27, 0.92);
+  }
+  .menu.open { transform: none; opacity: 1; pointer-events: auto; }
+  .menu .me { padding: 10px 12px 12px; border-bottom: 1px solid var(--border); margin-bottom: 6px; }
+  .menu .me b { display: block; font-size: 14px; }
+  .menu .me span { font-size: 12.5px; color: var(--muted); word-break: break-all; }
+  .menu button {
+    width: 100%; display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 0; border-radius: 10px;
+    background: none; font-size: 14px; cursor: pointer; text-align: left; color: var(--text);
+  }
+  .menu button:hover { background: rgba(251,113,133,0.1); color: var(--danger); }
+  .menu svg { width: 17px; height: 17px; }
+
+  /* ---------- layout ---------- */
+  .layout {
+    display: grid; grid-template-columns: 390px 1fr; gap: 22px; align-items: start;
+    padding: 22px clamp(16px, 3vw, 32px) 40px; max-width: 1480px; margin: 0 auto;
+  }
+  @media (max-width: 980px) { .layout { grid-template-columns: 1fr; } }
+  aside { display: flex; flex-direction: column; gap: 14px; position: sticky; top: 86px; }
+  @media (max-width: 980px) { aside { position: static; } }
+
+  /* ---------- drop zone ---------- */
+  @property --ang { syntax: "<angle>"; initial-value: 0deg; inherits: false; }
+  .drop {
+    position: relative; display: block; padding: 30px 22px 26px; text-align: center; cursor: pointer;
+    border-radius: 20px; background: linear-gradient(180deg, rgba(124,92,255,0.08), rgba(34,211,238,0.03));
+    border: 1px dashed rgba(255,255,255,0.14);
+    transition: transform 0.35s var(--spring), background 0.3s, border-color 0.3s;
+  }
+  .drop::after {
+    content: ""; position: absolute; inset: -1px; border-radius: inherit; padding: 1.5px; pointer-events: none;
+    background: conic-gradient(from var(--ang), transparent 0 55%, var(--a1) 72%, var(--a2) 85%, transparent 95%);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+    -webkit-mask-composite: xor; mask-composite: exclude;
+    animation: rot 4.5s linear infinite; opacity: 0.55; transition: opacity 0.3s;
+  }
+  @keyframes rot { to { --ang: 360deg; } }
+  .drop:hover { transform: translateY(-2px); border-color: transparent; }
+  .drop:hover::after { opacity: 1; }
+  .drop.over { transform: scale(1.025); background: linear-gradient(180deg, rgba(124,92,255,0.18), rgba(34,211,238,0.08)); border-color: transparent; }
+  .drop.over::after { opacity: 1; animation-duration: 1.4s; }
+  .drop .up {
+    width: 54px; height: 54px; margin: 0 auto 14px; border-radius: 16px; display: grid; place-items: center;
+    background: var(--grad); box-shadow: 0 14px 34px -10px rgba(124,92,255,0.9), inset 0 1px 0 rgba(255,255,255,0.35);
+    animation: bob 3.2s ease-in-out infinite;
+  }
+  .drop .up svg { width: 24px; height: 24px; }
+  @keyframes bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-5px); } }
+  .drop strong { display: block; font-size: 15.5px; font-weight: 600; margin-bottom: 4px; }
+  .drop small { color: var(--muted); font-size: 12.5px; }
+  .drop kbd { font: 11px var(--mono); padding: 1px 5px; border-radius: 5px; border: 1px solid var(--border-strong); color: var(--text); }
+
+  /* ---------- upload queue ---------- */
+  .queue { display: flex; flex-direction: column; gap: 8px; }
+  .job {
+    padding: 12px 14px; border-radius: 14px; overflow: hidden;
+    background: var(--surface); border: 1px solid var(--border);
+    animation: rise 0.5s var(--ease) both;
+  }
+  .job .n { font-size: 13.5px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .job .s { font-size: 12px; color: var(--muted); margin-top: 2px; display: flex; justify-content: space-between; }
+  .job .bar { height: 3px; border-radius: 2px; margin-top: 10px; background: rgba(255,255,255,0.06); overflow: hidden; position: relative; }
+  .job .bar i {
+    position: absolute; inset: 0; width: 40%; border-radius: 2px; background: var(--grad);
+    box-shadow: 0 0 12px var(--a1); animation: indet 1.4s var(--ease) infinite;
+  }
+  @keyframes indet { from { transform: translateX(-100%); } to { transform: translateX(260%); } }
+  .job.err { border-color: rgba(251,113,133,0.3); background: rgba(251,113,133,0.06); cursor: pointer; }
+  .job.err .s { color: #fda4af; }
+  .job.out { animation: collapse 0.45s var(--ease) forwards; }
+  @keyframes collapse { to { opacity: 0; transform: translateX(20px); height: 0; padding: 0 14px; margin-top: -8px; } }
+
+  /* ---------- search + list ---------- */
+  .search { position: relative; }
+  .search input {
+    width: 100%; padding: 12px 14px 12px 42px; border-radius: 14px; outline: none;
+    background: rgba(0,0,0,0.25); border: 1px solid var(--border); color: var(--text); font: inherit; font-size: 14px;
+    transition: border-color 0.25s, box-shadow 0.25s;
+  }
+  .search input:focus { border-color: rgba(124,92,255,0.6); box-shadow: 0 0 0 4px rgba(124,92,255,0.14); }
+  .search svg { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); width: 17px; height: 17px; color: var(--faint); }
+
+  .list { padding: 6px; max-height: calc(100vh - 430px); min-height: 220px; overflow: auto; scrollbar-width: thin; scrollbar-color: rgba(255,255,255,0.12) transparent; }
+  .row {
+    display: flex; gap: 12px; align-items: center; padding: 10px; border-radius: 12px; cursor: pointer;
+    position: relative; transition: background 0.2s, transform 0.25s var(--ease);
+    animation: rise 0.55s var(--ease) both; animation-delay: calc(var(--i, 0) * 35ms);
+  }
+  .row:hover { background: var(--surface-2); transform: translateX(3px); }
+  .row.active { background: linear-gradient(90deg, rgba(124,92,255,0.2), rgba(124,92,255,0.04)); }
+  .row.active::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 3px; background: var(--grad); }
+  .ficon {
+    width: 38px; height: 38px; border-radius: 11px; flex: none; display: grid; place-items: center;
+    font-size: 10px; font-weight: 700; letter-spacing: 0.04em;
+    background: rgba(124,92,255,0.14); color: #c4b5fd; border: 1px solid rgba(124,92,255,0.25);
+  }
+  .ficon.img { background: rgba(34,211,238,0.12); color: #67e8f9; border-color: rgba(34,211,238,0.25); }
+  .ficon.pdf { background: rgba(244,114,182,0.12); color: #f9a8d4; border-color: rgba(244,114,182,0.25); }
+  .ficon.xls { background: rgba(52,211,153,0.12); color: #6ee7b7; border-color: rgba(52,211,153,0.25); }
+  .row .meta { min-width: 0; flex: 1; }
+  .row .t { font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .m { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .list .empty-s { padding: 40px 16px; text-align: center; color: var(--muted); font-size: 14px; }
+  .skel { height: 58px; border-radius: 12px; margin: 4px 0; background: linear-gradient(90deg, rgba(255,255,255,0.03), rgba(255,255,255,0.07), rgba(255,255,255,0.03)); background-size: 200% 100%; animation: shimmer 1.4s linear infinite; }
+  @keyframes shimmer { to { background-position: -200% 0; } }
+
+  /* ---------- detail ---------- */
+  .detail { padding: clamp(22px, 3vw, 36px); min-height: 560px; }
+  .badge {
+    display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 99px; font-size: 12px; font-weight: 500;
+    background: rgba(124,92,255,0.14); color: #c4b5fd; border: 1px solid rgba(124,92,255,0.3); text-transform: capitalize;
+  }
+  .badge i { width: 6px; height: 6px; border-radius: 50%; background: #a78bfa; box-shadow: 0 0 8px #a78bfa; }
+  .detail h1 { font-size: clamp(26px, 2.6vw, 36px); line-height: 1.15; letter-spacing: -0.03em; font-weight: 600; margin: 14px 0 10px; }
+  .dmeta { display: flex; flex-wrap: wrap; gap: 6px 18px; color: var(--muted); font-size: 13px; }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; margin: 22px 0 6px; }
+
+  .sec { margin-top: 30px; }
+  .sec h3 { font-size: 11.5px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--faint); font-weight: 600; margin: 0 0 12px; display: flex; align-items: center; gap: 10px; }
+  .sec h3::after { content: ""; flex: 1; height: 1px; background: linear-gradient(90deg, var(--border), transparent); }
+
+  .summary {
+    position: relative; padding: 20px 22px 20px 24px; border-radius: 16px; font-size: 16px; line-height: 1.7; color: #dfe3ee;
+    background: linear-gradient(135deg, rgba(124,92,255,0.1), rgba(34,211,238,0.04)); border: 1px solid rgba(124,92,255,0.2);
+  }
+  .summary::before { content: ""; position: absolute; left: 0; top: 16px; bottom: 16px; width: 3px; border-radius: 3px; background: var(--grad); }
+
+  .kgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 10px; }
+  .kf {
+    position: relative; padding: 14px 16px; border-radius: 14px; cursor: copy; overflow: hidden;
+    background: var(--surface); border: 1px solid var(--border);
+    transition: transform 0.3s var(--spring), border-color 0.25s, background 0.25s;
+    animation: pop 0.55s var(--spring) both; animation-delay: calc(var(--i, 0) * 45ms + 150ms);
+  }
+  .kf:hover { transform: translateY(-3px); border-color: rgba(124,92,255,0.45); background: rgba(124,92,255,0.07); }
+  .kf .l { font-size: 12px; color: var(--muted); margin-bottom: 4px; }
+  .kf .v { font-size: 15px; font-weight: 500; word-break: break-word; }
+  .kf .cp { position: absolute; top: 10px; right: 10px; font-size: 11px; color: var(--ok); opacity: 0; transform: translateY(4px); transition: all 0.25s var(--ease); }
+  .kf.copied .cp { opacity: 1; transform: none; }
+  @keyframes pop { from { opacity: 0; transform: scale(0.92) translateY(8px); } }
+
+  .ents { display: grid; gap: 14px; }
+  .ent-g .gl { font-size: 12.5px; color: var(--muted); margin-bottom: 7px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 7px; }
+  .chip {
+    padding: 6px 12px; border-radius: 99px; font-size: 13px; border: 1px solid var(--border); background: rgba(255,255,255,0.03);
+    animation: pop 0.45s var(--spring) both; animation-delay: calc(var(--i, 0) * 30ms + 250ms);
+    transition: border-color 0.2s, background 0.2s;
+  }
+  .chip:hover { border-color: rgba(34,211,238,0.5); background: rgba(34,211,238,0.08); }
+
+  .tbl { overflow: auto; border-radius: 14px; border: 1px solid var(--border); }
+  table { border-collapse: collapse; width: 100%; font-size: 13.5px; }
+  th, td { padding: 10px 14px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--border); }
+  th { color: var(--muted); font-weight: 500; background: rgba(255,255,255,0.03); font-size: 12.5px; }
+  tr:last-child td { border-bottom: 0; }
+  tbody tr { transition: background 0.2s; }
+  tbody tr:hover { background: rgba(255,255,255,0.03); }
+
+  details.full { border-radius: 14px; border: 1px solid var(--border); background: rgba(0,0,0,0.22); overflow: hidden; }
+  details.full summary {
+    list-style: none; cursor: pointer; padding: 14px 18px; display: flex; align-items: center; justify-content: space-between;
+    font-size: 14px; font-weight: 500;
+  }
+  details.full summary::-webkit-details-marker { display: none; }
+  details.full summary svg { width: 18px; height: 18px; transition: transform 0.35s var(--ease); color: var(--muted); }
+  details.full[open] summary svg { transform: rotate(180deg); }
+  details.full pre {
+    margin: 0; padding: 0 18px 18px; max-height: 460px; overflow: auto;
+    font: 13px/1.65 var(--mono); color: #c9cfdd; white-space: pre-wrap; word-break: break-word;
+    animation: rise 0.4s var(--ease);
+  }
+
+  .preview { margin-top: 22px; }
+  .preview img {
+    max-width: 100%; max-height: 420px; border-radius: 14px; border: 1px solid var(--border);
+    box-shadow: 0 30px 60px -25px rgba(0,0,0,0.8); animation: rise 0.6s var(--ease) both;
+  }
+
+  /* ---------- empty / welcome ---------- */
+  .welcome { display: grid; place-items: center; text-align: center; min-height: 500px; }
+  .welcome h2 { font-size: clamp(24px, 2.4vw, 32px); letter-spacing: -0.03em; font-weight: 600; margin: 28px 0 8px; }
+  .welcome h2 em { font-family: var(--serif); font-style: italic; font-weight: 400; }
+  .welcome p { color: var(--muted); max-width: 420px; margin: 0 auto; }
+  .ill { position: relative; width: 150px; height: 170px; margin: 0 auto; }
+  .ill .doc {
+    position: absolute; inset: 0; border-radius: 16px; overflow: hidden;
+    background: linear-gradient(180deg, rgba(255,255,255,0.1), rgba(255,255,255,0.03)); border: 1px solid var(--border-strong);
+    animation: float2 5s ease-in-out infinite; padding: 22px 18px;
+  }
+  .ill .doc i { display: block; height: 7px; border-radius: 4px; background: rgba(255,255,255,0.14); margin: 9px 0; }
+  .ill .doc i:nth-child(1) { width: 55%; background: rgba(167,139,250,0.6); height: 9px; }
+  .ill .doc i:nth-child(3) { width: 75%; } .ill .doc i:nth-child(5) { width: 40%; }
+  .ill .doc .beam {
+    position: absolute; left: 0; right: 0; height: 40px; top: -44px;
+    background: linear-gradient(180deg, transparent, rgba(34,211,238,0.3)); border-bottom: 2px solid var(--a2);
+    box-shadow: 0 4px 20px rgba(34,211,238,0.6); animation: scan2 2.8s var(--ease) infinite;
+  }
+  .ill .glow { position: absolute; inset: 20% -30%; background: radial-gradient(closest-side, rgba(124,92,255,0.45), transparent); filter: blur(20px); z-index: -1; animation: pulse 4s ease-in-out infinite; }
+  @keyframes float2 { 0%, 100% { transform: translateY(0) rotate(-2deg); } 50% { transform: translateY(-10px) rotate(1deg); } }
+  @keyframes scan2 { 0% { top: -44px; } 80%, 100% { top: 100%; } }
+  @keyframes pulse { 0%, 100% { opacity: 0.6; transform: scale(1); } 50% { opacity: 1; transform: scale(1.1); } }
+
+  .loading-d { display: grid; gap: 14px; }
+  .loading-d .skel:nth-child(1) { height: 26px; width: 120px; }
+  .loading-d .skel:nth-child(2) { height: 42px; width: 70%; }
+  .loading-d .skel:nth-child(3) { height: 110px; }
+  .loading-d .skel:nth-child(4) { height: 160px; }
 </style>
 </head>
 <body>
-<header>
-  <h1>📄 Hujjat tahlilchisi</h1>
-  <div class="status">
-    <span><span class="dot" id="dGemini"></span>Gemini <span id="model"></span></span>
-    <span><span class="dot" id="dSupa"></span>Supabase</span>
-    <span id="stat"></span>
+<header class="top">
+  <a class="brand" href="/"><span class="mark"></span>Hujjat tahlilchisi</a>
+  <div class="stats">
+    <div class="stat">Hujjatlar <b id="sTotal">0</b></div>
+    <div class="stat">Hajm <b id="sSize">0 KB</b></div>
+    <div class="stat">Turlar <b id="sTypes">0</b></div>
+  </div>
+  <div class="user">
+    <button id="userBtn" aria-haspopup="true"><span class="avatar" id="avatar">·</span><span class="who-txt" id="whoName"></span></button>
+    <div class="menu glass" id="menu">
+      <div class="me"><b id="meName"></b><span id="meEmail"></span></div>
+      <button id="logout"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M15 3h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H3"/></svg>Chiqish</button>
+    </div>
   </div>
 </header>
 
-<main>
-  <div class="side">
-    <label class="drop" id="drop">
-      <strong>Fayl yuklang yoki shu yerga tashlang</strong>
-      <small>Rasm (JPG, PNG, WEBP, HEIC), PDF, DOCX, XLSX, TXT, CSV — <span id="maxmb">15</span> MB gacha</small>
-      <input type="file" id="file" multiple hidden
-        accept="image/*,.pdf,.docx,.xlsx,.txt,.csv,.md,.html">
+<div class="layout">
+  <aside>
+    <label class="drop reveal" id="drop">
+      <div class="up"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg></div>
+      <strong>Faylni shu yerga tashlang</strong>
+      <small>yoki bosib tanlang · <kbd>⌘V</kbd> bilan qo'ying<br>Rasm, PDF, DOCX, XLSX, TXT — <span id="maxmb">15</span> MB gacha</small>
+      <input type="file" id="file" multiple hidden accept="image/*,.pdf,.docx,.xlsx,.txt,.csv,.md,.html">
     </label>
     <div class="queue" id="queue"></div>
-    <input class="search" id="q" type="search" placeholder="Qidirish: sarlavha, matn, tur…">
-    <div class="panel list" id="list"><div class="empty">Yuklanmoqda…</div></div>
-  </div>
+    <div class="search reveal" style="--d:1">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="q" type="search" placeholder="Sarlavha, matn yoki tur bo'yicha qidirish…">
+    </div>
+    <div class="list glass reveal" style="--d:2" id="list"><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>
+  </aside>
 
-  <div class="panel detail" id="detail">
-    <div class="empty">Chapdan hujjat tanlang yoki yangi fayl yuklang.<br>Tizim undagi asosiy ma'lumotlarni ajratib, bazaga saqlaydi.</div>
-  </div>
-</main>
-<div class="toast" id="toast"></div>
+  <main class="detail glass spot reveal" style="--d:1" id="detail"></main>
+</div>
 
+<script src="/common.js"></script>
 <script>
-const $ = (s) => document.querySelector(s);
-const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const fmtSize = (b) => b > 1048576 ? (b/1048576).toFixed(1) + " MB" : Math.max(1, Math.round((b||0)/1024)) + " KB";
-const fmtDate = (s) => new Date(s).toLocaleString("uz-UZ", {dateStyle: "medium", timeStyle: "short"});
-let activeId = null, maxMb = 15;
-
-function toast(msg) {
-  const t = $("#toast"); t.textContent = msg; t.classList.add("show");
-  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 2600);
+let activeId = null, maxMb = 15, me = null;
+const fmtSize = (b) => (b || 0) >= 1048576 ? ((b || 0) / 1048576).toFixed(1) + " MB" : Math.max(b ? 1 : 0, Math.round((b || 0) / 1024)) + " KB";
+const fmtDate = (s) => new Date(s).toLocaleString("uz-UZ", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit" });
+function kind(mime = "", name = "") {
+  if (mime.startsWith("image/")) return ["img", "IMG"];
+  if (mime.includes("pdf")) return ["pdf", "PDF"];
+  if (mime.includes("sheet") || /\.(xlsx|csv)$/i.test(name)) return ["xls", "XLS"];
+  if (mime.includes("word")) return ["", "DOC"];
+  return ["", "TXT"];
 }
 
-async function api(path, opts = {}) {
-  const res = await fetch(path, opts);
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || res.statusText);
-  return data;
-}
+const WELCOME = () => `
+  <div class="welcome">
+    <div>
+      <div class="ill"><div class="glow"></div><div class="doc"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><div class="beam"></div></div></div>
+      <h2 class="reveal">Salom${me ? ", " + esc(me.name.split(" ")[0]) : ""}! <em class="grad-text">Boshlaymizmi?</em></h2>
+      <p class="reveal" style="--d:1">Chapdagi maydonga hujjat yoki rasm tashlang — sun'iy intellekt asosiy ma'lumotlarni ajratib, xulosa yozib, arxivingizga saqlaydi.</p>
+    </div>
+  </div>`;
 
-async function health() {
-  const h = await api("/api/health");
-  $("#dGemini").classList.toggle("on", h.gemini);
-  $("#dSupa").classList.toggle("on", h.supabase);
-  $("#model").textContent = "(" + h.model + ")";
-  maxMb = h.max_mb; $("#maxmb").textContent = maxMb;
-  if (!h.supabase) {
-    $("#list").innerHTML = '<div class="empty"><div class="warn">Supabase sozlanmagan. <code>.env</code> faylida SUPABASE_URL va SUPABASE_SERVICE_ROLE_KEY ni kiriting va serverni qayta ishga tushiring.</div></div>';
-    return false;
-  }
-  return true;
+// ---------- user menu ----------
+async function loadMe() {
+  const { user } = await api("/api/auth/me");
+  me = user;
+  const initials = user.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join("").toUpperCase() || "?";
+  $("#avatar").textContent = initials;
+  $("#whoName").textContent = user.name;
+  $("#meName").textContent = user.name;
+  $("#meEmail").textContent = user.email;
+  if (!activeId) $("#detail").innerHTML = WELCOME();
 }
+$("#userBtn").onclick = (e) => { e.stopPropagation(); $("#menu").classList.toggle("open"); };
+document.addEventListener("click", (e) => { if (!e.target.closest(".user")) $("#menu").classList.remove("open"); });
+$("#logout").onclick = async () => {
+  try { await api("/api/auth/logout", { method: "POST" }); } catch {}
+  document.body.style.transition = "opacity .4s, filter .4s"; document.body.style.opacity = 0; document.body.style.filter = "blur(6px)";
+  setTimeout(() => (location.href = "/login"), 380);
+};
 
+// ---------- stats ----------
+function countTo(el, to, fmt = (v) => v) {
+  const from = el._v || 0, start = performance.now(), dur = 900;
+  const step = (t) => {
+    const p = Math.min(1, (t - start) / dur), e = 1 - Math.pow(1 - p, 3);
+    el.textContent = fmt(Math.round(from + (to - from) * e));
+    if (p < 1) requestAnimationFrame(step); else el._v = to;
+  };
+  requestAnimationFrame(step);
+}
 async function loadStats() {
-  try { const s = await api("/api/stats"); $("#stat").textContent = `${s.total} ta hujjat · ${fmtSize(s.total_bytes)}`; } catch {}
+  try {
+    const s = await api("/api/stats");
+    countTo($("#sTotal"), s.total);
+    countTo($("#sSize"), s.total_bytes, fmtSize);
+    countTo($("#sTypes"), s.by_type.length);
+  } catch {}
 }
 
+// ---------- list ----------
 let searchTimer;
 async function loadList() {
   const q = $("#q").value.trim();
   try {
     const rows = await api("/api/documents?q=" + encodeURIComponent(q));
-    if (!rows.length) { $("#list").innerHTML = `<div class="empty">${q ? "Hech narsa topilmadi" : "Hali hujjat yo'q"}</div>`; return; }
-    $("#list").innerHTML = rows.map(r => `
-      <div class="row ${r.id === activeId ? "active" : ""}" data-id="${esc(r.id)}">
-        <div class="t">${esc(r.title || r.file_name)}</div>
-        <div class="m">${r.doc_type ? `<span class="tag">${esc(r.doc_type)}</span>` : ""}${esc(r.file_name)} · ${fmtDate(r.created_at)}</div>
-      </div>`).join("");
-  } catch (e) { $("#list").innerHTML = `<div class="empty"><div class="warn">${esc(e.message)}</div></div>`; }
+    if (!rows.length) {
+      $("#list").innerHTML = `<div class="empty-s">${q ? "Hech narsa topilmadi" : "Arxiv hozircha bo'sh.<br>Birinchi hujjatingizni yuklang ✨"}</div>`;
+      return;
+    }
+    $("#list").innerHTML = rows.map((r, i) => {
+      const [cls, lbl] = kind(r.mime_type, r.file_name);
+      return `<div class="row ${r.id === activeId ? "active" : ""}" data-id="${esc(r.id)}" style="--i:${Math.min(i, 14)}">
+        <div class="ficon ${cls}">${lbl}</div>
+        <div class="meta"><div class="t">${esc(r.title || r.file_name)}</div>
+        <div class="m">${r.doc_type ? esc(r.doc_type) + " · " : ""}${fmtDate(r.created_at)}</div></div>
+      </div>`;
+    }).join("");
+  } catch (e) { $("#list").innerHTML = `<div class="empty-s">${esc(e.message)}</div>`; }
 }
+$("#list").addEventListener("click", (e) => { const r = e.target.closest(".row"); if (r) openDoc(r.dataset.id); });
+$("#q").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(loadList, 280); });
 
-$("#list").addEventListener("click", e => { const r = e.target.closest(".row"); if (r) openDoc(r.dataset.id); });
-$("#q").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(loadList, 300); });
-
-const ENT_LABELS = { people: "Shaxslar", organizations: "Tashkilotlar", dates: "Sanalar", amounts: "Summalar", locations: "Manzillar", ids: "Raqamlar / ID" };
+// ---------- detail ----------
+const ENT = { people: "Shaxslar", organizations: "Tashkilotlar", dates: "Sanalar", amounts: "Summalar", locations: "Manzillar", ids: "Raqamlar / ID" };
+const ICON = {
+  open: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M14 4h6v6M20 4l-9 9M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg>',
+  copy: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="8" y="8" width="13" height="13" rx="3"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></svg>',
+  dl: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M12 4v12M7 11l5 5 5-5M4 20h16"/></svg>',
+  del: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>',
+  chev: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>',
+};
 
 function renderDoc(d) {
-  const kf = (d.key_fields || []).filter(f => f && (f.value ?? "") !== "");
+  const kf = (d.key_fields || []).filter((f) => f && String(f.value ?? "").trim());
   const ents = Object.entries(d.entities || {}).filter(([, v]) => Array.isArray(v) && v.length);
-  const tables = (d.tables || []).filter(t => t && (t.rows || []).length);
+  const tables = (d.tables || []).filter((t) => t && (t.rows || []).length);
+  let s = 3;
   $("#detail").innerHTML = `
-    ${d.doc_type ? `<span class="tag">${esc(d.doc_type)}</span>` : ""}
-    <h2>${esc(d.title || d.file_name)}</h2>
-    <div class="meta">
-      <span>📎 ${esc(d.file_name)}</span><span>${fmtSize(d.file_size)}</span>
-      <span>${fmtDate(d.created_at)}</span>${d.language ? `<span>Til: ${esc(d.language)}</span>` : ""}
-      <span>Model: ${esc(d.model || "")}</span>
+    ${d.doc_type ? `<span class="badge reveal"><i></i>${esc(d.doc_type)}</span>` : ""}
+    <h1 class="reveal" style="--d:1">${esc(d.title || d.file_name)}</h1>
+    <div class="dmeta reveal" style="--d:2">
+      <span>📎 ${esc(d.file_name)}</span><span>${fmtSize(d.file_size)}</span><span>${fmtDate(d.created_at)}</span>
+      ${d.language ? `<span>Til: ${esc(d.language)}</span>` : ""}
     </div>
-    <div class="actions">
-      <button id="bOpen">Asl faylni ochish</button>
-      <button id="bCopy">JSON nusxalash</button>
-      <button id="bDl">JSON yuklab olish</button>
-      <button id="bDel" class="danger">O'chirish</button>
+    <div class="actions reveal" style="--d:2">
+      <button class="btn" id="bOpen">${ICON.open}Asl fayl</button>
+      <button class="btn" id="bCopy">${ICON.copy}JSON nusxa</button>
+      <button class="btn" id="bDl">${ICON.dl}Yuklab olish</button>
+      <button class="btn danger" id="bDel">${ICON.del}O'chirish</button>
     </div>
     <div class="preview" id="preview"></div>
-    <section><h3>Xulosa</h3><div class="summary">${esc(d.summary)}</div></section>
-    ${kf.length ? `<section><h3>Asosiy ma'lumotlar</h3><table class="kv">${kf.map(f => `<tr><td>${esc(f.label)}</td><td>${esc(f.value)}</td></tr>`).join("")}</table></section>` : ""}
-    ${ents.length ? `<section><h3>Ajratilgan obyektlar</h3><div class="ent">${ents.map(([k, v]) => `<div>${esc(ENT_LABELS[k] || k)}</div><div class="chips">${v.map(x => `<span class="chip">${esc(x)}</span>`).join("")}</div>`).join("")}</div></section>` : ""}
-    ${tables.map(t => `<section><h3>Jadval${t.name ? ": " + esc(t.name) : ""}</h3><div style="overflow:auto"><table>
-        ${(t.headers || []).length ? `<tr>${t.headers.map(h => `<th>${esc(h)}</th>`).join("")}</tr>` : ""}
-        ${t.rows.map(r => `<tr>${(r || []).map(c => `<td>${esc(c)}</td>`).join("")}</tr>`).join("")}
-      </table></div></section>`).join("")}
-    ${d.extracted_text ? `<section><h3>To'liq matn</h3><pre>${esc(d.extracted_text)}</pre></section>` : ""}
+    ${d.summary ? `<div class="sec reveal" style="--d:${s++}"><h3>Xulosa</h3><div class="summary">${esc(d.summary)}</div></div>` : ""}
+    ${kf.length ? `<div class="sec reveal" style="--d:${s++}"><h3>Asosiy ma'lumotlar</h3><div class="kgrid">
+        ${kf.map((f, i) => `<div class="kf" style="--i:${i}" data-v="${esc(f.value)}" title="Nusxalash uchun bosing"><span class="cp">✓ nusxalandi</span><div class="l">${esc(f.label)}</div><div class="v">${esc(f.value)}</div></div>`).join("")}
+      </div></div>` : ""}
+    ${ents.length ? `<div class="sec reveal" style="--d:${s++}"><h3>Ajratilgan obyektlar</h3><div class="ents">
+        ${ents.map(([k, v]) => `<div class="ent-g"><div class="gl">${esc(ENT[k] || k)}</div><div class="chips">${v.map((x, i) => `<span class="chip" style="--i:${i}">${esc(x)}</span>`).join("")}</div></div>`).join("")}
+      </div></div>` : ""}
+    ${tables.map((t) => `<div class="sec reveal" style="--d:${s++}"><h3>Jadval${t.name ? " · " + esc(t.name) : ""}</h3><div class="tbl"><table>
+        ${(t.headers || []).length ? `<thead><tr>${t.headers.map((h) => `<th>${esc(h)}</th>`).join("")}</tr></thead>` : ""}
+        <tbody>${t.rows.map((r) => `<tr>${(r || []).map((c) => `<td>${esc(c)}</td>`).join("")}</tr>`).join("")}</tbody>
+      </table></div></div>`).join("")}
+    ${d.extracted_text ? `<div class="sec reveal" style="--d:${s++}"><h3>To'liq matn</h3>
+        <details class="full"><summary>Hujjatdagi barcha matnni ko'rish ${ICON.chev}</summary><pre>${esc(d.extracted_text)}</pre></details></div>` : ""}
   `;
-  const exportData = () => JSON.stringify({ id: d.id, file_name: d.file_name, doc_type: d.doc_type, title: d.title, summary: d.summary, key_fields: d.key_fields, entities: d.entities, tables: d.tables, extracted_text: d.extracted_text }, null, 2);
-  $("#bOpen").onclick = async () => { try { const { url } = await api(`/api/documents/${d.id}/file`); window.open(url, "_blank"); } catch (e) { toast(e.message); } };
-  $("#bCopy").onclick = async () => { await navigator.clipboard.writeText(exportData()); toast("Nusxalandi"); };
-  $("#bDl").onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([exportData()], { type: "application/json" })); a.download = (d.file_name || "hujjat") + ".json"; a.click(); };
+
+  $$(".kf").forEach((el) => el.addEventListener("click", async () => {
+    await navigator.clipboard.writeText(el.dataset.v);
+    el.classList.add("copied"); setTimeout(() => el.classList.remove("copied"), 1400);
+  }));
+  const exportData = () => JSON.stringify({ file_name: d.file_name, doc_type: d.doc_type, title: d.title, summary: d.summary, key_fields: d.key_fields, entities: d.entities, tables: d.tables, extracted_text: d.extracted_text, created_at: d.created_at }, null, 2);
+  $("#bOpen").onclick = async () => {
+    const w = window.open("", "_blank");
+    try { const { url } = await api(`/api/documents/${d.id}/file`); w.location = url; } catch (e) { w.close(); toast(e.message, "err"); }
+  };
+  $("#bCopy").onclick = async () => { await navigator.clipboard.writeText(exportData()); toast("JSON nusxalandi"); };
+  $("#bDl").onclick = () => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([exportData()], { type: "application/json" }));
+    a.download = (d.file_name || "hujjat").replace(/\.[^.]+$/, "") + ".json"; a.click();
+  };
   $("#bDel").onclick = async () => {
-    if (!confirm("Bu hujjat va uning fayli bazadan o'chirilsinmi?")) return;
-    try { await api(`/api/documents/${d.id}`, { method: "DELETE" }); activeId = null;
-      $("#detail").innerHTML = '<div class="empty">Hujjat o\'chirildi.</div>'; loadList(); loadStats(); toast("O'chirildi");
-    } catch (e) { toast(e.message); }
+    if (!confirm("Bu hujjat va uning fayli butunlay o'chirilsinmi?")) return;
+    try {
+      await api(`/api/documents/${d.id}`, { method: "DELETE" });
+      activeId = null; $("#detail").innerHTML = WELCOME(); loadList(); loadStats(); toast("Hujjat o'chirildi");
+    } catch (e) { toast(e.message, "err"); }
   };
   if ((d.mime_type || "").startsWith("image/") && !/hei[cf]/.test(d.mime_type)) {
-    api(`/api/documents/${d.id}/file`).then(({ url }) => {
-      if (activeId === d.id) $("#preview").innerHTML = `<img src="${esc(url)}" alt="">`;
-    }).catch(() => {});
+    api(`/api/documents/${d.id}/file`).then(({ url }) => { if (activeId === d.id) $("#preview").innerHTML = `<img src="${esc(url)}" alt="">`; }).catch(() => {});
   }
 }
 
+function markActive() { $$(".row").forEach((r) => r.classList.toggle("active", r.dataset.id === activeId)); }
 async function openDoc(id) {
-  activeId = id;
-  document.querySelectorAll(".row").forEach(r => r.classList.toggle("active", r.dataset.id === id));
-  $("#detail").innerHTML = '<div class="empty">Yuklanmoqda…</div>';
-  try { renderDoc(await api(`/api/documents/${id}`)); } catch (e) { $("#detail").innerHTML = `<div class="empty"><div class="warn">${esc(e.message)}</div></div>`; }
+  activeId = id; markActive();
+  $("#detail").innerHTML = `<div class="loading-d"><div class="skel"></div><div class="skel"></div><div class="skel"></div><div class="skel"></div></div>`;
+  try { const d = await api(`/api/documents/${id}`); if (activeId === id) renderDoc(d); }
+  catch (e) { $("#detail").innerHTML = `<div class="welcome"><p>${esc(e.message)}</p></div>`; }
+  if (innerWidth < 980) $("#detail").scrollIntoView({ behavior: "smooth" });
 }
 
+// ---------- upload ----------
+const STAGES = ["Fayl yuborilmoqda…", "Matn o'qilmoqda…", "Sun'iy intellekt tahlil qilmoqda…", "Ma'lumotlar tartiblanmoqda…", "Bazaga saqlanmoqda…"];
 function readAsBase64(file) {
-  return new Promise((ok, fail) => {
-    const r = new FileReader();
-    r.onload = () => ok(String(r.result).split(",")[1] || "");
-    r.onerror = () => fail(r.error); r.readAsDataURL(file);
-  });
+  return new Promise((ok, fail) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(",")[1] || ""); r.onerror = () => fail(r.error); r.readAsDataURL(file); });
 }
-
 async function upload(file) {
-  const item = document.createElement("div");
-  item.className = "qitem"; item.innerHTML = `<span class="spinner"></span><span>${esc(file.name)} — tahlil qilinmoqda…</span>`;
-  $("#queue").prepend(item);
+  const job = document.createElement("div");
+  job.className = "job";
+  job.innerHTML = `<div class="n">${esc(file.name)}</div><div class="s"><span class="st">${STAGES[0]}</span><span class="tm">0s</span></div><div class="bar"><i></i></div>`;
+  $("#queue").prepend(job);
+  const t0 = Date.now();
+  const timer = setInterval(() => {
+    const sec = Math.round((Date.now() - t0) / 1000);
+    $(".tm", job).textContent = sec + "s";
+    $(".st", job).textContent = STAGES[Math.min(STAGES.length - 2, Math.floor(sec / 6))];
+  }, 1000);
   try {
     if (file.size > maxMb * 1048576) throw new Error(`Fayl ${maxMb} MB dan katta`);
     const data = await readAsBase64(file);
-    const doc = await api("/api/documents", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ fileName: file.name, mimeType: file.type, data }) });
-    item.remove(); toast(`"${file.name}" saqlandi`);
-    await loadList(); loadStats(); renderDoc(doc); activeId = doc.id;
-    document.querySelectorAll(".row").forEach(r => r.classList.toggle("active", r.dataset.id === doc.id));
+    const doc = await api("/api/documents", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ fileName: file.name, mimeType: file.type, data }) });
+    clearInterval(timer);
+    $(".st", job).textContent = "Tayyor ✓";
+    job.classList.add("out"); job.addEventListener("animationend", () => job.remove());
+    toast(`"${file.name}" tahlil qilindi`);
+    activeId = doc.id; renderDoc(doc);
+    await loadList(); markActive(); loadStats();
   } catch (e) {
-    item.className = "qitem err"; item.innerHTML = `<span>⚠️ ${esc(file.name)}: ${esc(e.message)}</span>`;
-    item.onclick = () => item.remove(); item.title = "Yopish uchun bosing";
+    clearInterval(timer);
+    job.className = "job err"; job.title = "Yopish uchun bosing";
+    job.innerHTML = `<div class="n">${esc(file.name)}</div><div class="s"><span>⚠ ${esc(e.message)}</span></div>`;
+    job.onclick = () => { job.classList.add("out"); job.addEventListener("animationend", () => job.remove()); };
   }
 }
-
 const handleFiles = (files) => [...files].forEach(upload);
-$("#file").addEventListener("change", e => { handleFiles(e.target.files); e.target.value = ""; });
+$("#file").addEventListener("change", (e) => { handleFiles(e.target.files); e.target.value = ""; });
 const drop = $("#drop");
-["dragenter", "dragover"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
-["dragleave", "drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); }));
-drop.addEventListener("drop", e => handleFiles(e.dataTransfer.files));
-document.addEventListener("paste", e => { const f = [...(e.clipboardData?.files || [])]; if (f.length) handleFiles(f); });
+let dragDepth = 0;
+drop.addEventListener("dragenter", (e) => { e.preventDefault(); dragDepth++; drop.classList.add("over"); });
+drop.addEventListener("dragover", (e) => e.preventDefault());
+drop.addEventListener("dragleave", () => { if (--dragDepth <= 0) { dragDepth = 0; drop.classList.remove("over"); } });
+drop.addEventListener("drop", (e) => { e.preventDefault(); dragDepth = 0; drop.classList.remove("over"); handleFiles(e.dataTransfer.files); });
+document.addEventListener("paste", (e) => { const f = [...(e.clipboardData?.files || [])]; if (f.length) handleFiles(f); });
 
-health().then(ok => { if (ok) { loadList(); loadStats(); } }).catch(e => toast(e.message));
+// ---------- start ----------
+$("#detail").innerHTML = WELCOME();
+api("/api/health").then((h) => { maxMb = h.max_mb; $("#maxmb").textContent = maxMb; }).catch(() => {});
+loadMe().catch(() => {});
+loadList(); loadStats();
 </script>
 </body>
 </html>

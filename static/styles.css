@@ -1,0 +1,206 @@
+/* ===================================================================
+   Hujjat tahlilchisi — umumiy dizayn tizimi
+   =================================================================== */
+@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&display=swap");
+
+:root {
+  --bg: #06070b;
+  --bg-2: #0b0d14;
+  --surface: rgba(255, 255, 255, 0.035);
+  --surface-2: rgba(255, 255, 255, 0.06);
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --text: #eef0f7;
+  --muted: #8a92a8;
+  --faint: #5b6276;
+  --a1: #7c5cff;
+  --a2: #22d3ee;
+  --a3: #f472b6;
+  --ok: #34d399;
+  --danger: #fb7185;
+  --grad: linear-gradient(135deg, var(--a1) 0%, #5b8cff 50%, var(--a2) 100%);
+  --radius: 18px;
+  --radius-sm: 12px;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --serif: "Instrument Serif", Georgia, serif;
+  --mono: ui-monospace, "SF Mono", Menlo, monospace;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; }
+body {
+  font: 15px/1.55 var(--font);
+  font-feature-settings: "cv11", "ss01";
+  background: var(--bg);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+::selection { background: rgba(124, 92, 255, 0.45); }
+a { color: inherit; }
+button { font: inherit; color: inherit; }
+
+/* ---------- animated background ---------- */
+.backdrop { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
+.backdrop .blob {
+  position: absolute; width: 46vmax; height: 46vmax; border-radius: 50%;
+  filter: blur(90px); opacity: 0.42; mix-blend-mode: screen;
+  animation: drift 26s var(--ease) infinite alternate;
+}
+.backdrop .b1 { background: radial-gradient(circle, var(--a1), transparent 65%); top: -18vmax; left: -10vmax; }
+.backdrop .b2 { background: radial-gradient(circle, var(--a2), transparent 65%); bottom: -22vmax; right: -12vmax; animation-duration: 32s; animation-delay: -8s; opacity: 0.3; }
+.backdrop .b3 { background: radial-gradient(circle, var(--a3), transparent 65%); top: 35%; left: 45%; width: 30vmax; height: 30vmax; animation-duration: 38s; animation-delay: -16s; opacity: 0.16; }
+.backdrop .grid {
+  position: absolute; inset: 0;
+  background-image:
+    linear-gradient(rgba(255,255,255,0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255,255,255,0.035) 1px, transparent 1px);
+  background-size: 64px 64px;
+  mask-image: radial-gradient(ellipse 80% 60% at 50% 30%, #000 30%, transparent 75%);
+}
+.backdrop .noise {
+  position: absolute; inset: -50%; opacity: 0.06;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+  animation: grain 1.2s steps(4) infinite;
+}
+@keyframes drift {
+  0%   { transform: translate(0, 0) scale(1); }
+  50%  { transform: translate(8vmax, 6vmax) scale(1.12); }
+  100% { transform: translate(-4vmax, 10vmax) scale(0.94); }
+}
+@keyframes grain {
+  0% { transform: translate(0, 0); } 25% { transform: translate(-3%, 2%); }
+  50% { transform: translate(2%, -3%); } 75% { transform: translate(-2%, -1%); }
+}
+
+/* ---------- glass surface with cursor spotlight ---------- */
+.glass {
+  position: relative;
+  background: linear-gradient(180deg, rgba(255,255,255,0.055), rgba(255,255,255,0.02));
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  backdrop-filter: blur(22px) saturate(140%);
+  -webkit-backdrop-filter: blur(22px) saturate(140%);
+  box-shadow: 0 1px 0 rgba(255,255,255,0.06) inset, 0 30px 80px -30px rgba(0,0,0,0.7);
+}
+.spot { --mx: 50%; --my: 50%; }
+.spot::before {
+  content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  background: radial-gradient(420px circle at var(--mx) var(--my), rgba(124,92,255,0.12), transparent 45%);
+  opacity: 0; transition: opacity 0.4s;
+}
+.spot:hover::before { opacity: 1; }
+
+/* ---------- brand ---------- */
+.brand { display: inline-flex; align-items: center; gap: 11px; font-weight: 600; letter-spacing: -0.01em; text-decoration: none; }
+.brand .mark {
+  width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center;
+  background: var(--grad); box-shadow: 0 8px 24px -6px rgba(124,92,255,0.7), inset 0 1px 0 rgba(255,255,255,0.35);
+  position: relative; overflow: hidden;
+}
+.brand .mark::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(120deg, transparent 30%, rgba(255,255,255,0.55) 50%, transparent 70%);
+  transform: translateX(-120%); animation: sheen 5s var(--ease) infinite 1s;
+}
+.brand .mark svg { width: 18px; height: 18px; position: relative; z-index: 1; }
+@keyframes sheen { 0%, 70% { transform: translateX(-120%); } 100% { transform: translateX(120%); } }
+
+/* ---------- buttons ---------- */
+.btn {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  padding: 10px 16px; border-radius: 12px; border: 1px solid var(--border);
+  background: var(--surface); font-size: 14px; font-weight: 500; cursor: pointer;
+  transition: transform 0.2s var(--ease), background 0.2s, border-color 0.2s, box-shadow 0.3s;
+  white-space: nowrap;
+}
+.btn:hover { background: var(--surface-2); border-color: var(--border-strong); transform: translateY(-1px); }
+.btn:active { transform: translateY(0) scale(0.98); }
+.btn svg { width: 16px; height: 16px; }
+.btn.danger:hover { border-color: rgba(251,113,133,0.5); color: var(--danger); background: rgba(251,113,133,0.08); }
+
+.btn-primary {
+  width: 100%; padding: 14px 18px; border: 0; border-radius: 14px; overflow: hidden;
+  background: var(--grad); background-size: 160% 160%; color: #fff; font-weight: 600; font-size: 15px;
+  box-shadow: 0 14px 40px -12px rgba(124,92,255,0.8), inset 0 1px 0 rgba(255,255,255,0.3);
+  animation: gradshift 8s ease infinite;
+}
+.btn-primary:hover { box-shadow: 0 18px 50px -10px rgba(124,92,255,0.95), inset 0 1px 0 rgba(255,255,255,0.3); background-color: transparent; }
+.btn-primary::after {
+  content: ""; position: absolute; inset: 0;
+  background: linear-gradient(110deg, transparent 25%, rgba(255,255,255,0.35) 50%, transparent 75%);
+  transform: translateX(-120%); transition: transform 0.8s var(--ease);
+}
+.btn-primary:hover::after { transform: translateX(120%); }
+.btn-primary[disabled] { cursor: progress; filter: saturate(0.7); }
+.btn-primary .label, .btn-primary .spinner { transition: opacity 0.2s, transform 0.3s var(--ease); }
+.btn-primary .spinner { position: absolute; opacity: 0; transform: scale(0.5); }
+.btn-primary.loading .label { opacity: 0; transform: translateY(6px); }
+.btn-primary.loading .spinner { opacity: 1; transform: scale(1); }
+@keyframes gradshift { 0%, 100% { background-position: 0% 50%; } 50% { background-position: 100% 50%; } }
+
+.spinner {
+  width: 18px; height: 18px; border-radius: 50%;
+  border: 2px solid rgba(255,255,255,0.3); border-top-color: #fff;
+  animation: spin 0.7s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* ---------- inputs with floating label ---------- */
+.field { position: relative; margin-bottom: 14px; }
+.field input {
+  width: 100%; padding: 22px 44px 9px 44px; border-radius: 14px;
+  background: rgba(0,0,0,0.25); border: 1px solid var(--border); color: var(--text);
+  font: inherit; font-size: 15px; outline: none;
+  transition: border-color 0.25s, box-shadow 0.25s, background 0.25s;
+}
+.field input:hover { border-color: var(--border-strong); }
+.field input:focus { border-color: rgba(124,92,255,0.7); background: rgba(124,92,255,0.06); box-shadow: 0 0 0 4px rgba(124,92,255,0.16); }
+.field label {
+  position: absolute; left: 44px; top: 50%; transform: translateY(-50%);
+  color: var(--muted); font-size: 15px; pointer-events: none;
+  transition: all 0.25s var(--ease);
+}
+.field input:focus + label,
+.field input:not(:placeholder-shown) + label { top: 15px; font-size: 11.5px; letter-spacing: 0.02em; color: #b6a6ff; }
+.field .ico { position: absolute; left: 15px; top: 50%; transform: translateY(-50%); width: 18px; height: 18px; color: var(--faint); transition: color 0.25s; }
+.field input:focus ~ .ico { color: #b6a6ff; }
+.field .eye {
+  position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
+  width: 34px; height: 34px; border-radius: 9px; border: 0; background: transparent; color: var(--faint);
+  cursor: pointer; display: grid; place-items: center; transition: color 0.2s, background 0.2s;
+}
+.field .eye:hover { color: var(--text); background: var(--surface-2); }
+.field .eye svg { width: 18px; height: 18px; }
+
+/* ---------- toast ---------- */
+.toasts { position: fixed; right: 22px; bottom: 22px; display: flex; flex-direction: column; gap: 10px; z-index: 100; }
+.toast {
+  display: flex; align-items: center; gap: 10px; min-width: 240px; max-width: 380px;
+  padding: 12px 16px; border-radius: 14px; font-size: 14px;
+  background: rgba(20, 22, 32, 0.85); border: 1px solid var(--border-strong);
+  backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+  box-shadow: 0 20px 50px -15px rgba(0,0,0,0.8);
+  animation: toastIn 0.5s var(--spring) both;
+}
+.toast.out { animation: toastOut 0.35s var(--ease) forwards; }
+.toast .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 12px var(--ok); flex: none; }
+.toast.err .dot { background: var(--danger); box-shadow: 0 0 12px var(--danger); }
+@keyframes toastIn { from { opacity: 0; transform: translateY(16px) scale(0.95); } }
+@keyframes toastOut { to { opacity: 0; transform: translateX(30px); } }
+
+/* ---------- shared reveal ---------- */
+.reveal { animation: rise 0.8s var(--ease) both; animation-delay: calc(var(--d, 0) * 80ms); }
+@keyframes rise { from { opacity: 0; transform: translateY(18px); filter: blur(6px); } }
+
+.grad-text {
+  background: linear-gradient(100deg, #c4b5fd, #93c5fd 45%, #67e8f9);
+  -webkit-background-clip: text; background-clip: text; color: transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; }
+}

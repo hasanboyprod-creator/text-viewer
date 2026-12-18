@@ -16,7 +16,9 @@ import os
 import re
 import ssl
 import sys
+import threading
 import time
+from http.cookies import SimpleCookie
 import uuid
 import zipfile
 import io
@@ -47,9 +49,10 @@ def load_env(path: Path) -> None:
 load_env(ROOT / ".env")
 
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
-GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-flash-latest")
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite")
+GEMINI_TIMEOUT = int(os.environ.get("GEMINI_TIMEOUT", "120"))
 GEMINI_FALLBACK_MODELS = [
-    m.strip() for m in os.environ.get("GEMINI_FALLBACK_MODELS", "gemini-2.5-flash,gemini-flash-lite-latest").split(",") if m.strip()
+    m.strip() for m in os.environ.get("GEMINI_FALLBACK_MODELS", "gemini-3.1-flash-lite,gemini-flash-latest").split(",") if m.strip()
 ]
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").rstrip("/")
 SUPABASE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
@@ -117,6 +120,9 @@ def http_json(method, url, headers=None, body=None, timeout=60, raw=False):
         raise AppError(f"{urllib.parse.urlparse(url).netloc} xatosi ({e.code}): {detail}", 502, e.code)
     except urllib.error.URLError as e:
         raise AppError(f"Tarmoq xatosi: {e.reason}", 502)
+    except (TimeoutError, OSError) as e:
+        # javob kutish vaqti tugadi yoki ulanish uzildi -> 504 sifatida qaytaramiz (qayta urinish mumkin)
+        raise AppError(f"{urllib.parse.urlparse(url).netloc} javob bermadi: {e}", 504, 504)
     if raw:
         return payload
     return json.loads(payload) if payload else None
@@ -289,12 +295,14 @@ def gemini_extract(content: bytes, mime: str, file_name: str):
         for attempt in range(2):
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
             try:
-                res = http_json("POST", url, {"x-goog-api-key": GEMINI_API_KEY}, body, timeout=300)
+                res = http_json("POST", url, {"x-goog-api-key": GEMINI_API_KEY}, body, timeout=GEMINI_TIMEOUT)
                 return parse_gemini(res), model
             except AppError as e:
                 last_err = e
                 if e.upstream not in (429, 500, 503, 504):
                     raise
+                if e.upstream == 504:
+                    break  # vaqt tugadi: shu modelni qayta kutmasdan keyingisiga o'tamiz
                 time.sleep(2 * (attempt + 1))
     raise last_err
 
@@ -309,8 +317,112 @@ def parse_gemini(res: dict) -> dict:
         raise AppError(f"Gemini javobini o'qib bo'lmadi: {reason}", 502)
 
 
+# ------------------------------------------------------------------- auth
+# Foydalanuvchilar Supabase Auth'da saqlanadi. Brauzerga faqat HttpOnly cookie
+# (access + refresh token) beriladi; JavaScript ularni o'qiy olmaydi.
+COOKIE_AT = "ht_at"
+COOKIE_RT = "ht_rt"
+COOKIE_MAX_AGE = 30 * 24 * 3600
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_user_cache = {}
+_user_cache_lock = threading.Lock()
+USER_CACHE_SECONDS = 60
+
+
+def auth_url(path):
+    return f"{SUPABASE_URL}/auth/v1{path}"
+
+
+def public_user(u: dict) -> dict:
+    meta = u.get("user_metadata") or {}
+    return {
+        "id": u.get("id"),
+        "email": u.get("email"),
+        "name": meta.get("full_name") or (u.get("email") or "").split("@")[0],
+        "created_at": u.get("created_at"),
+    }
+
+
+def auth_signup(name: str, email: str, password: str) -> dict:
+    require_supabase()
+    name, email = (name or "").strip()[:80], (email or "").strip().lower()
+    if len(name) < 2:
+        raise AppError("Ismingizni kiriting (kamida 2 harf).")
+    if not EMAIL_RE.match(email):
+        raise AppError("Email manzil noto'g'ri.")
+    if len(password or "") < 8:
+        raise AppError("Parol kamida 8 belgidan iborat bo'lsin.")
+    if not (re.search(r"[A-Za-z]", password) and re.search(r"\d", password)):
+        raise AppError("Parolda kamida bitta harf va bitta raqam bo'lsin.")
+    try:
+        # Admin API: email tasdiqlash xati kerak bo'lmasligi uchun foydalanuvchi darhol tasdiqlangan holda yaratiladi.
+        http_json("POST", auth_url("/admin/users"), sb_headers(), {
+            "email": email,
+            "password": password,
+            "email_confirm": True,
+            "user_metadata": {"full_name": name},
+        })
+    except AppError as e:
+        if e.upstream == 422 or "already" in str(e):
+            raise AppError("Bu email bilan allaqachon ro'yxatdan o'tilgan. Kirish bo'limidan foydalaning.", 409)
+        raise
+    return auth_login(email, password)
+
+
+def auth_login(email: str, password: str) -> dict:
+    require_supabase()
+    email = (email or "").strip().lower()
+    if not email or not password:
+        raise AppError("Email va parolni kiriting.")
+    try:
+        return http_json("POST", auth_url("/token?grant_type=password"), sb_headers(), {"email": email, "password": password})
+    except AppError as e:
+        if e.upstream in (400, 401):
+            raise AppError("Email yoki parol noto'g'ri.", 401)
+        if e.upstream == 429:
+            raise AppError("Juda ko'p urinish. Birozdan keyin qayta urinib ko'ring.", 429)
+        raise
+
+
+def auth_refresh(refresh_token: str):
+    try:
+        return http_json("POST", auth_url("/token?grant_type=refresh_token"), sb_headers(), {"refresh_token": refresh_token})
+    except AppError:
+        return None
+
+
+def auth_user(access_token: str):
+    now = time.time()
+    with _user_cache_lock:
+        hit = _user_cache.get(access_token)
+        if hit and hit[1] > now:
+            return hit[0]
+    try:
+        headers = {"apikey": SUPABASE_KEY, "Authorization": f"Bearer {access_token}"}
+        user = http_json("GET", auth_url("/user"), headers)
+    except AppError:
+        return None
+    if not user or not user.get("id"):
+        return None
+    with _user_cache_lock:
+        if len(_user_cache) > 5000:
+            _user_cache.clear()
+        _user_cache[access_token] = (user, now + USER_CACHE_SECONDS)
+    return user
+
+
+def auth_logout(access_token: str) -> None:
+    with _user_cache_lock:
+        _user_cache.pop(access_token, None)
+    try:
+        headers = {"apikey": SUPABASE_KEY, "Authorization": f"Bearer {access_token}"}
+        http_json("POST", auth_url("/logout"), headers)
+    except AppError:
+        pass
+
+
 # ----------------------------------------------------------- core actions
-def process_upload(payload: dict) -> dict:
+def process_upload(uid: str, payload: dict) -> dict:
     require_supabase()
     file_name = (payload.get("fileName") or "fayl").strip()[:200]
     try:
@@ -329,11 +441,12 @@ def process_upload(payload: dict) -> dict:
         mime = mimetypes.guess_type(file_name)[0] or "application/octet-stream"
 
     safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", file_name) or "fayl"
-    storage_path = f"{datetime.now(timezone.utc):%Y/%m/%d}/{uuid.uuid4().hex}_{safe_name}"
+    storage_path = f"{uid}/{datetime.now(timezone.utc):%Y/%m/%d}/{uuid.uuid4().hex}_{safe_name}"
 
     sb_upload(storage_path, content, mime)
 
     row = {
+        "user_id": uid,
         "file_name": file_name,
         "mime_type": mime,
         "file_size": len(content),
@@ -369,9 +482,9 @@ def process_upload(payload: dict) -> dict:
 LIST_COLUMNS = "id,created_at,file_name,mime_type,file_size,doc_type,title,summary,status"
 
 
-def list_documents(q: str) -> list:
+def list_documents(uid: str, q: str) -> list:
     require_supabase()
-    params = [("select", LIST_COLUMNS), ("order", "created_at.desc"), ("limit", "200")]
+    params = [("user_id", f"eq.{uid}"), ("select", LIST_COLUMNS), ("order", "created_at.desc"), ("limit", "200")]
     q = re.sub(r"[,()*%]", " ", q or "").strip()
     if q:
         pat = f"*{q}*"
@@ -381,27 +494,27 @@ def list_documents(q: str) -> list:
     return sb_rest("GET", "?" + urllib.parse.urlencode(params)) or []
 
 
-def get_document(doc_id: str) -> dict:
+def get_document(uid: str, doc_id: str) -> dict:
     require_supabase()
-    rows = sb_rest("GET", "?" + urllib.parse.urlencode([("id", f"eq.{doc_id}"), ("select", "*")]))
+    rows = sb_rest("GET", "?" + urllib.parse.urlencode([("id", f"eq.{doc_id}"), ("user_id", f"eq.{uid}"), ("select", "*")]))
     if not rows:
         raise AppError("Hujjat topilmadi.", 404)
     return rows[0]
 
 
-def delete_document(doc_id: str) -> None:
-    doc = get_document(doc_id)
+def delete_document(uid: str, doc_id: str) -> None:
+    doc = get_document(uid, doc_id)
     if doc.get("storage_path"):
         try:
             sb_remove(doc["storage_path"])
         except AppError:
             pass
-    sb_rest("DELETE", "?" + urllib.parse.urlencode([("id", f"eq.{doc_id}")]))
+    sb_rest("DELETE", "?" + urllib.parse.urlencode([("id", f"eq.{doc_id}"), ("user_id", f"eq.{uid}")]))
 
 
-def stats() -> dict:
+def stats(uid: str) -> dict:
     require_supabase()
-    rows = sb_rest("GET", "?" + urllib.parse.urlencode([("select", "doc_type,file_size,status")])) or []
+    rows = sb_rest("GET", "?" + urllib.parse.urlencode([("user_id", f"eq.{uid}"), ("select", "doc_type,file_size,status")])) or []
     by_type = {}
     for r in rows:
         k = r.get("doc_type") or "Noma'lum"
@@ -423,13 +536,71 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         sys.stderr.write("[%s] %s\n" % (self.log_date_time_string(), fmt % args))
 
+    # --- cookies / session
+    def cookies(self):
+        c = SimpleCookie()
+        try:
+            c.load(self.headers.get("Cookie") or "")
+        except Exception:  # noqa: BLE001
+            pass
+        return {k: v.value for k, v in c.items()}
+
+    def queue_cookie(self, name, value, max_age):
+        self._out_cookies.append(
+            f"{name}={value}; Path=/; Max-Age={max_age}; HttpOnly; SameSite=Lax"
+        )
+
+    def set_session(self, session):
+        self.queue_cookie(COOKIE_AT, session["access_token"], COOKIE_MAX_AGE)
+        self.queue_cookie(COOKIE_RT, session["refresh_token"], COOKIE_MAX_AGE)
+
+    def clear_session(self):
+        self.queue_cookie(COOKIE_AT, "", 0)
+        self.queue_cookie(COOKIE_RT, "", 0)
+
+    def current_user(self):
+        """Cookie'dagi tokenni tekshiradi, muddati o'tgan bo'lsa yangilaydi."""
+        if self._user is not None:
+            return self._user or None
+        c = self.cookies()
+        at, rt = c.get(COOKIE_AT), c.get(COOKIE_RT)
+        user = auth_user(at) if at else None
+        if not user and rt:
+            session = auth_refresh(rt)
+            if session and session.get("access_token"):
+                self.set_session(session)
+                user = session.get("user") or auth_user(session["access_token"])
+        if not user and (at or rt):
+            self.clear_session()
+        self._user = user or False
+        return user
+
+    def require_user(self):
+        user = self.current_user()
+        if not user:
+            raise AppError("Avval tizimga kiring.", 401)
+        return user["id"]
+
+    def end_with_cookies(self):
+        for ck in self._out_cookies:
+            self.send_header("Set-Cookie", ck)
+
     def send_json(self, data, status=200):
         body = json.dumps(data, ensure_ascii=False, default=str).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_with_cookies()
         self.end_headers()
         self.wfile.write(body)
+
+    def redirect(self, location):
+        self.send_response(302)
+        self.send_header("Location", location)
+        self.send_header("Content-Length", "0")
+        self.end_with_cookies()
+        self.end_headers()
 
     def read_json(self):
         length = int(self.headers.get("Content-Length") or 0)
@@ -445,7 +616,42 @@ class Handler(BaseHTTPRequestHandler):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
         query = urllib.parse.parse_qs(parsed.query)
+        self._out_cookies, self._user = [], None
         try:
+            # cookie bilan kelgan POST/DELETE boshqa saytdan bo'lmasin (CSRF)
+            if method != "GET" and not self.same_origin():
+                raise AppError("Ruxsat etilmagan so'rov manbasi.", 403)
+
+            # ---- sahifalar
+            if method == "GET" and path in ("/", "/index.html"):
+                return self.serve_static("/index.html") if self.current_user() else self.redirect("/login")
+            if method == "GET" and path in ("/login", "/login.html"):
+                return self.redirect("/") if self.current_user() else self.serve_static("/login.html")
+
+            # ---- auth
+            if path.startswith("/api/auth/"):
+                action = path.rsplit("/", 1)[-1]
+                if method == "POST" and action in ("signup", "login"):
+                    data = self.read_json()
+                    if action == "signup":
+                        session = auth_signup(data.get("name"), data.get("email"), data.get("password") or "")
+                    else:
+                        session = auth_login(data.get("email"), data.get("password") or "")
+                    self.set_session(session)
+                    return self.send_json({"user": public_user(session.get("user") or {})})
+                if method == "POST" and action == "logout":
+                    at = self.cookies().get(COOKIE_AT)
+                    if at:
+                        auth_logout(at)
+                    self.clear_session()
+                    return self.send_json({"ok": True})
+                if method == "GET" and action == "me":
+                    user = self.current_user()
+                    if not user:
+                        raise AppError("Tizimga kirilmagan.", 401)
+                    return self.send_json({"user": public_user(user)})
+                raise AppError("Topilmadi.", 404)
+
             if method == "GET" and path == "/api/health":
                 return self.send_json({
                     "gemini": bool(GEMINI_API_KEY),
@@ -453,12 +659,14 @@ class Handler(BaseHTTPRequestHandler):
                     "model": GEMINI_MODEL,
                     "max_mb": MAX_FILE_MB,
                 })
+            if path.startswith("/api/"):
+                uid = self.require_user()
             if method == "GET" and path == "/api/stats":
-                return self.send_json(stats())
+                return self.send_json(stats(uid))
             if method == "GET" and path == "/api/documents":
-                return self.send_json(list_documents(query.get("q", [""])[0]))
+                return self.send_json(list_documents(uid, query.get("q", [""])[0]))
             if method == "POST" and path == "/api/documents":
-                return self.send_json(process_upload(self.read_json()), 201)
+                return self.send_json(process_upload(uid, self.read_json()), 201)
 
             m = re.match(r"^/api/documents/([^/]+)(/file)?$", path)
             if m:
@@ -466,27 +674,36 @@ class Handler(BaseHTTPRequestHandler):
                 if not UUID_RE.match(doc_id):
                     raise AppError("Noto'g'ri ID.", 400)
                 if method == "GET" and is_file:
-                    doc = get_document(doc_id)
+                    doc = get_document(uid, doc_id)
                     return self.send_json({"url": sb_signed_url(doc["storage_path"])})
                 if method == "GET":
-                    return self.send_json(get_document(doc_id))
+                    return self.send_json(get_document(uid, doc_id))
                 if method == "DELETE":
-                    delete_document(doc_id)
+                    delete_document(uid, doc_id)
                     return self.send_json({"ok": True})
 
             if method == "GET":
                 return self.serve_static(path)
             raise AppError("Topilmadi.", 404)
         except AppError as e:
-            self.send_json({"error": str(e)}, e.status)
+            msg = str(e)
+            if "user_id does not exist" in msg:
+                msg = "Bazani yangilash kerak: Supabase SQL Editor'da supabase/002_users.sql ni ishga tushiring."
+            self.send_json({"error": msg}, e.status)
         except Exception as e:  # noqa: BLE001
             self.log_message("Kutilmagan xato: %r", e)
             self.send_json({"error": f"Server xatosi: {e}"}, 500)
 
+    def same_origin(self):
+        origin = self.headers.get("Origin")
+        if not origin:
+            return True  # brauzer bo'lmagan mijoz (curl) yoki eski brauzer
+        return urllib.parse.urlparse(origin).netloc == self.headers.get("Host")
+
     def serve_static(self, path):
-        rel = "index.html" if path in ("", "/") else path.lstrip("/")
+        rel = path.lstrip("/")
         target = (STATIC_DIR / rel).resolve()
-        if STATIC_DIR not in target.parents and target != STATIC_DIR or not target.is_file():
+        if STATIC_DIR not in target.parents or not target.is_file():
             raise AppError("Topilmadi.", 404)
         body = target.read_bytes()
         ctype = mimetypes.guess_type(str(target))[0] or "application/octet-stream"
@@ -495,6 +712,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-cache")
+        self.end_with_cookies()
         self.end_headers()
         self.wfile.write(body)
 
