@@ -1,0 +1,247 @@
+<!DOCTYPE html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hujjat tahlilchisi</title>
+<style>
+  :root {
+    --bg: #f5f6f8; --panel: #fff; --ink: #1c1f24; --muted: #68707d; --line: #e3e6eb;
+    --accent: #2f6fed; --accent-soft: #eaf1ff; --danger: #c93a3a; --ok: #1f8a5b;
+    --radius: 10px; --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #14161a; --panel: #1c1f25; --ink: #e8eaee; --muted: #9aa2ae; --line: #2c3038;
+            --accent: #6c9bff; --accent-soft: #1f2a40; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
+  header { padding: 18px 28px; border-bottom: 1px solid var(--line); background: var(--panel); display: flex; align-items: center; gap: 16px; }
+  header h1 { font-size: 18px; margin: 0; }
+  header .status { margin-left: auto; font-size: 13px; color: var(--muted); display: flex; gap: 14px; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; background: var(--danger); }
+  .dot.on { background: var(--ok); }
+  main { display: grid; grid-template-columns: 360px 1fr; gap: 20px; padding: 20px 28px; max-width: 1400px; margin: 0 auto; }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+  .drop { padding: 26px 18px; text-align: center; border: 2px dashed var(--line); border-radius: var(--radius); cursor: pointer; transition: .15s; }
+  .drop:hover, .drop.over { border-color: var(--accent); background: var(--accent-soft); }
+  .drop strong { display: block; margin-bottom: 4px; }
+  .drop small { color: var(--muted); }
+  .side { display: flex; flex-direction: column; gap: 14px; }
+  .queue { display: flex; flex-direction: column; gap: 6px; }
+  .qitem { font-size: 13px; padding: 8px 10px; border-radius: 8px; background: var(--accent-soft); display: flex; gap: 8px; align-items: center; }
+  .qitem.err { background: #fbe9e9; color: var(--danger); }
+  @media (prefers-color-scheme: dark) { .qitem.err { background: #3a2020; } }
+  .spinner { width: 14px; height: 14px; border: 2px solid var(--accent); border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite; flex: none; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .search { width: 100%; padding: 9px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); font: inherit; }
+  .list { max-height: calc(100vh - 360px); min-height: 200px; overflow: auto; }
+  .row { padding: 11px 14px; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .row:last-child { border-bottom: 0; }
+  .row:hover { background: var(--accent-soft); }
+  .row.active { background: var(--accent-soft); box-shadow: inset 3px 0 var(--accent); }
+  .row .t { font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .m { font-size: 12px; color: var(--muted); }
+  .tag { display: inline-block; font-size: 11px; padding: 1px 7px; border-radius: 99px; background: var(--accent-soft); color: var(--accent); margin-right: 6px; }
+  .empty { padding: 40px 20px; color: var(--muted); text-align: center; }
+  .detail { padding: 24px 28px; min-height: 400px; }
+  .detail h2 { margin: 6px 0 4px; font-size: 22px; }
+  .meta { color: var(--muted); font-size: 13px; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+  .actions { margin: 14px 0 6px; display: flex; gap: 8px; flex-wrap: wrap; }
+  button { font: inherit; font-size: 13px; padding: 7px 13px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button.danger { color: var(--danger); }
+  section { margin-top: 22px; }
+  section h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px; }
+  .summary { font-size: 15.5px; }
+  table { border-collapse: collapse; width: 100%; font-size: 14px; }
+  td, th { border-bottom: 1px solid var(--line); padding: 7px 10px; text-align: left; vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; }
+  .kv td:first-child { color: var(--muted); width: 34%; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { font-size: 13px; padding: 3px 10px; border: 1px solid var(--line); border-radius: 99px; }
+  .ent { display: grid; grid-template-columns: 140px 1fr; gap: 8px 12px; align-items: start; }
+  .ent > div:nth-child(odd) { color: var(--muted); font-size: 13px; padding-top: 3px; }
+  pre { white-space: pre-wrap; word-break: break-word; font: 13px/1.55 var(--mono); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 14px; max-height: 420px; overflow: auto; margin: 0; }
+  .preview img { max-width: 100%; max-height: 380px; border-radius: 8px; border: 1px solid var(--line); }
+  .toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 10px 16px; border-radius: 8px; font-size: 14px; opacity: 0; transition: .2s; pointer-events: none; }
+  .toast.show { opacity: 1; }
+  .warn { padding: 12px 14px; border-radius: 8px; background: #fff6df; color: #7a5a00; font-size: 14px; }
+  @media (prefers-color-scheme: dark) { .warn { background: #3a3218; color: #f0d68a; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>📄 Hujjat tahlilchisi</h1>
+  <div class="status">
+    <span><span class="dot" id="dGemini"></span>Gemini <span id="model"></span></span>
+    <span><span class="dot" id="dSupa"></span>Supabase</span>
+    <span id="stat"></span>
+  </div>
+</header>
+
+<main>
+  <div class="side">
+    <label class="drop" id="drop">
+      <strong>Fayl yuklang yoki shu yerga tashlang</strong>
+      <small>Rasm (JPG, PNG, WEBP, HEIC), PDF, DOCX, XLSX, TXT, CSV — <span id="maxmb">15</span> MB gacha</small>
+      <input type="file" id="file" multiple hidden
+        accept="image/*,.pdf,.docx,.xlsx,.txt,.csv,.md,.html">
+    </label>
+    <div class="queue" id="queue"></div>
+    <input class="search" id="q" type="search" placeholder="Qidirish: sarlavha, matn, tur…">
+    <div class="panel list" id="list"><div class="empty">Yuklanmoqda…</div></div>
+  </div>
+
+  <div class="panel detail" id="detail">
+    <div class="empty">Chapdan hujjat tanlang yoki yangi fayl yuklang.<br>Tizim undagi asosiy ma'lumotlarni ajratib, bazaga saqlaydi.</div>
+  </div>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const fmtSize = (b) => b > 1048576 ? (b/1048576).toFixed(1) + " MB" : Math.max(1, Math.round((b||0)/1024)) + " KB";
+const fmtDate = (s) => new Date(s).toLocaleString("uz-UZ", {dateStyle: "medium", timeStyle: "short"});
+let activeId = null, maxMb = 15;
+
+function toast(msg) {
+  const t = $("#toast"); t.textContent = msg; t.classList.add("show");
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove("show"), 2600);
+}
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, opts);
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || res.statusText);
+  return data;
+}
+
+async function health() {
+  const h = await api("/api/health");
+  $("#dGemini").classList.toggle("on", h.gemini);
+  $("#dSupa").classList.toggle("on", h.supabase);
+  $("#model").textContent = "(" + h.model + ")";
+  maxMb = h.max_mb; $("#maxmb").textContent = maxMb;
+  if (!h.supabase) {
+    $("#list").innerHTML = '<div class="empty"><div class="warn">Supabase sozlanmagan. <code>.env</code> faylida SUPABASE_URL va SUPABASE_SERVICE_ROLE_KEY ni kiriting va serverni qayta ishga tushiring.</div></div>';
+    return false;
+  }
+  return true;
+}
+
+async function loadStats() {
+  try { const s = await api("/api/stats"); $("#stat").textContent = `${s.total} ta hujjat · ${fmtSize(s.total_bytes)}`; } catch {}
+}
+
+let searchTimer;
+async function loadList() {
+  const q = $("#q").value.trim();
+  try {
+    const rows = await api("/api/documents?q=" + encodeURIComponent(q));
+    if (!rows.length) { $("#list").innerHTML = `<div class="empty">${q ? "Hech narsa topilmadi" : "Hali hujjat yo'q"}</div>`; return; }
+    $("#list").innerHTML = rows.map(r => `
+      <div class="row ${r.id === activeId ? "active" : ""}" data-id="${esc(r.id)}">
+        <div class="t">${esc(r.title || r.file_name)}</div>
+        <div class="m">${r.doc_type ? `<span class="tag">${esc(r.doc_type)}</span>` : ""}${esc(r.file_name)} · ${fmtDate(r.created_at)}</div>
+      </div>`).join("");
+  } catch (e) { $("#list").innerHTML = `<div class="empty"><div class="warn">${esc(e.message)}</div></div>`; }
+}
+
+$("#list").addEventListener("click", e => { const r = e.target.closest(".row"); if (r) openDoc(r.dataset.id); });
+$("#q").addEventListener("input", () => { clearTimeout(searchTimer); searchTimer = setTimeout(loadList, 300); });
+
+const ENT_LABELS = { people: "Shaxslar", organizations: "Tashkilotlar", dates: "Sanalar", amounts: "Summalar", locations: "Manzillar", ids: "Raqamlar / ID" };
+
+function renderDoc(d) {
+  const kf = (d.key_fields || []).filter(f => f && (f.value ?? "") !== "");
+  const ents = Object.entries(d.entities || {}).filter(([, v]) => Array.isArray(v) && v.length);
+  const tables = (d.tables || []).filter(t => t && (t.rows || []).length);
+  $("#detail").innerHTML = `
+    ${d.doc_type ? `<span class="tag">${esc(d.doc_type)}</span>` : ""}
+    <h2>${esc(d.title || d.file_name)}</h2>
+    <div class="meta">
+      <span>📎 ${esc(d.file_name)}</span><span>${fmtSize(d.file_size)}</span>
+      <span>${fmtDate(d.created_at)}</span>${d.language ? `<span>Til: ${esc(d.language)}</span>` : ""}
+      <span>Model: ${esc(d.model || "")}</span>
+    </div>
+    <div class="actions">
+      <button id="bOpen">Asl faylni ochish</button>
+      <button id="bCopy">JSON nusxalash</button>
+      <button id="bDl">JSON yuklab olish</button>
+      <button id="bDel" class="danger">O'chirish</button>
+    </div>
+    <div class="preview" id="preview"></div>
+    <section><h3>Xulosa</h3><div class="summary">${esc(d.summary)}</div></section>
+    ${kf.length ? `<section><h3>Asosiy ma'lumotlar</h3><table class="kv">${kf.map(f => `<tr><td>${esc(f.label)}</td><td>${esc(f.value)}</td></tr>`).join("")}</table></section>` : ""}
+    ${ents.length ? `<section><h3>Ajratilgan obyektlar</h3><div class="ent">${ents.map(([k, v]) => `<div>${esc(ENT_LABELS[k] || k)}</div><div class="chips">${v.map(x => `<span class="chip">${esc(x)}</span>`).join("")}</div>`).join("")}</div></section>` : ""}
+    ${tables.map(t => `<section><h3>Jadval${t.name ? ": " + esc(t.name) : ""}</h3><div style="overflow:auto"><table>
+        ${(t.headers || []).length ? `<tr>${t.headers.map(h => `<th>${esc(h)}</th>`).join("")}</tr>` : ""}
+        ${t.rows.map(r => `<tr>${(r || []).map(c => `<td>${esc(c)}</td>`).join("")}</tr>`).join("")}
+      </table></div></section>`).join("")}
+    ${d.extracted_text ? `<section><h3>To'liq matn</h3><pre>${esc(d.extracted_text)}</pre></section>` : ""}
+  `;
+  const exportData = () => JSON.stringify({ id: d.id, file_name: d.file_name, doc_type: d.doc_type, title: d.title, summary: d.summary, key_fields: d.key_fields, entities: d.entities, tables: d.tables, extracted_text: d.extracted_text }, null, 2);
+  $("#bOpen").onclick = async () => { try { const { url } = await api(`/api/documents/${d.id}/file`); window.open(url, "_blank"); } catch (e) { toast(e.message); } };
+  $("#bCopy").onclick = async () => { await navigator.clipboard.writeText(exportData()); toast("Nusxalandi"); };
+  $("#bDl").onclick = () => { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([exportData()], { type: "application/json" })); a.download = (d.file_name || "hujjat") + ".json"; a.click(); };
+  $("#bDel").onclick = async () => {
+    if (!confirm("Bu hujjat va uning fayli bazadan o'chirilsinmi?")) return;
+    try { await api(`/api/documents/${d.id}`, { method: "DELETE" }); activeId = null;
+      $("#detail").innerHTML = '<div class="empty">Hujjat o\'chirildi.</div>'; loadList(); loadStats(); toast("O'chirildi");
+    } catch (e) { toast(e.message); }
+  };
+  if ((d.mime_type || "").startsWith("image/") && !/hei[cf]/.test(d.mime_type)) {
+    api(`/api/documents/${d.id}/file`).then(({ url }) => {
+      if (activeId === d.id) $("#preview").innerHTML = `<img src="${esc(url)}" alt="">`;
+    }).catch(() => {});
+  }
+}
+
+async function openDoc(id) {
+  activeId = id;
+  document.querySelectorAll(".row").forEach(r => r.classList.toggle("active", r.dataset.id === id));
+  $("#detail").innerHTML = '<div class="empty">Yuklanmoqda…</div>';
+  try { renderDoc(await api(`/api/documents/${id}`)); } catch (e) { $("#detail").innerHTML = `<div class="empty"><div class="warn">${esc(e.message)}</div></div>`; }
+}
+
+function readAsBase64(file) {
+  return new Promise((ok, fail) => {
+    const r = new FileReader();
+    r.onload = () => ok(String(r.result).split(",")[1] || "");
+    r.onerror = () => fail(r.error); r.readAsDataURL(file);
+  });
+}
+
+async function upload(file) {
+  const item = document.createElement("div");
+  item.className = "qitem"; item.innerHTML = `<span class="spinner"></span><span>${esc(file.name)} — tahlil qilinmoqda…</span>`;
+  $("#queue").prepend(item);
+  try {
+    if (file.size > maxMb * 1048576) throw new Error(`Fayl ${maxMb} MB dan katta`);
+    const data = await readAsBase64(file);
+    const doc = await api("/api/documents", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fileName: file.name, mimeType: file.type, data }) });
+    item.remove(); toast(`"${file.name}" saqlandi`);
+    await loadList(); loadStats(); renderDoc(doc); activeId = doc.id;
+    document.querySelectorAll(".row").forEach(r => r.classList.toggle("active", r.dataset.id === doc.id));
+  } catch (e) {
+    item.className = "qitem err"; item.innerHTML = `<span>⚠️ ${esc(file.name)}: ${esc(e.message)}</span>`;
+    item.onclick = () => item.remove(); item.title = "Yopish uchun bosing";
+  }
+}
+
+const handleFiles = (files) => [...files].forEach(upload);
+$("#file").addEventListener("change", e => { handleFiles(e.target.files); e.target.value = ""; });
+const drop = $("#drop");
+["dragenter", "dragover"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.add("over"); }));
+["dragleave", "drop"].forEach(ev => drop.addEventListener(ev, e => { e.preventDefault(); drop.classList.remove("over"); }));
+drop.addEventListener("drop", e => handleFiles(e.dataTransfer.files));
+document.addEventListener("paste", e => { const f = [...(e.clipboardData?.files || [])]; if (f.length) handleFiles(f); });
+
+health().then(ok => { if (ok) { loadList(); loadStats(); } }).catch(e => toast(e.message));
+</script>
+</body>
+</html>

@@ -1,0 +1,516 @@
+#!/usr/bin/env python3
+"""
+Hujjat / rasm tahlilchisi.
+
+Foydalanuvchi fayl yuklaydi -> fayl Supabase Storage'ga saqlanadi ->
+Gemini undagi asosiy ma'lumotlarni ajratib oladi -> natija Supabase
+jadvaliga yoziladi. Faqat Python standart kutubxonasi ishlatiladi.
+
+Ishga tushirish:  python3 server.py   (sozlamalar .env faylida)
+"""
+
+import base64
+import json
+import mimetypes
+import os
+import re
+import ssl
+import sys
+import time
+import uuid
+import zipfile
+import io
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from xml.etree import ElementTree
+
+ROOT = Path(__file__).resolve().parent
+STATIC_DIR = ROOT / "static"
+
+
+# ----------------------------------------------------------------- config
+def load_env(path: Path) -> None:
+    if not path.exists():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+
+
+load_env(ROOT / ".env")
+
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
+GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-flash-latest")
+GEMINI_FALLBACK_MODELS = [
+    m.strip() for m in os.environ.get("GEMINI_FALLBACK_MODELS", "gemini-2.5-flash,gemini-flash-lite-latest").split(",") if m.strip()
+]
+SUPABASE_URL = os.environ.get("SUPABASE_URL", "").rstrip("/")
+SUPABASE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "")
+SUPABASE_BUCKET = os.environ.get("SUPABASE_BUCKET", "documents")
+SUPABASE_TABLE = os.environ.get("SUPABASE_TABLE", "documents")
+OUTPUT_LANGUAGE = os.environ.get("OUTPUT_LANGUAGE", "o'zbek")
+PORT = int(os.environ.get("PORT", "8000"))
+MAX_FILE_MB = int(os.environ.get("MAX_FILE_MB", "15"))
+
+GEMINI_NATIVE_TYPES = {
+    "application/pdf",
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/heic",
+    "image/heif",
+    "text/plain",
+    "text/csv",
+    "text/html",
+    "text/markdown",
+}
+DOCX_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+
+
+class AppError(Exception):
+    def __init__(self, message: str, status: int = 400, upstream: int = 0):
+        super().__init__(message)
+        self.status = status
+        self.upstream = upstream
+
+
+# ------------------------------------------------------------ http helper
+def make_ssl_context():
+    """python.org o'rnatgan Python'da sertifikatlar bo'lmasligi mumkin -> tizimnikini ishlatamiz."""
+    try:
+        import certifi  # type: ignore
+        return ssl.create_default_context(cafile=certifi.where())
+    except ImportError:
+        pass
+    ctx = ssl.create_default_context()
+    if not ctx.get_ca_certs() and Path("/etc/ssl/cert.pem").exists():
+        ctx = ssl.create_default_context(cafile="/etc/ssl/cert.pem")
+    return ctx
+
+
+SSL_CTX = make_ssl_context()
+
+
+def http_json(method, url, headers=None, body=None, timeout=60, raw=False):
+    data = None
+    headers = dict(headers or {})
+    if body is not None:
+        if isinstance(body, (bytes, bytearray)):
+            data = bytes(body)
+        else:
+            data = json.dumps(body).encode("utf-8")
+            headers.setdefault("Content-Type", "application/json")
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout, context=SSL_CTX) as resp:
+            payload = resp.read()
+    except urllib.error.HTTPError as e:
+        detail = e.read().decode("utf-8", "replace")[:800]
+        raise AppError(f"{urllib.parse.urlparse(url).netloc} xatosi ({e.code}): {detail}", 502, e.code)
+    except urllib.error.URLError as e:
+        raise AppError(f"Tarmoq xatosi: {e.reason}", 502)
+    if raw:
+        return payload
+    return json.loads(payload) if payload else None
+
+
+# --------------------------------------------------------------- supabase
+def sb_headers(extra=None):
+    h = {"apikey": SUPABASE_KEY, "Authorization": f"Bearer {SUPABASE_KEY}"}
+    h.update(extra or {})
+    return h
+
+
+def require_supabase():
+    if not SUPABASE_URL or not SUPABASE_KEY:
+        raise AppError(
+            "Supabase sozlanmagan: .env faylida SUPABASE_URL va SUPABASE_SERVICE_ROLE_KEY ni kiriting.",
+            500,
+        )
+
+
+def sb_upload(path: str, content: bytes, mime: str) -> None:
+    url = f"{SUPABASE_URL}/storage/v1/object/{SUPABASE_BUCKET}/{urllib.parse.quote(path)}"
+    http_json("POST", url, sb_headers({"Content-Type": mime, "x-upsert": "true"}), content, timeout=120)
+
+
+def sb_signed_url(path: str, expires=3600) -> str:
+    url = f"{SUPABASE_URL}/storage/v1/object/sign/{SUPABASE_BUCKET}/{urllib.parse.quote(path)}"
+    res = http_json("POST", url, sb_headers(), {"expiresIn": expires})
+    signed = res.get("signedURL") or res.get("signedUrl")
+    return f"{SUPABASE_URL}/storage/v1{signed}"
+
+
+def sb_remove(path: str) -> None:
+    url = f"{SUPABASE_URL}/storage/v1/object/{SUPABASE_BUCKET}"
+    http_json("DELETE", url, sb_headers(), {"prefixes": [path]})
+
+
+def sb_rest(method, query="", body=None, prefer=None):
+    url = f"{SUPABASE_URL}/rest/v1/{SUPABASE_TABLE}{query}"
+    extra = {"Prefer": prefer} if prefer else {}
+    return http_json(method, url, sb_headers(extra), body)
+
+
+# ----------------------------------------------------------------- gemini
+EXTRACTION_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "doc_type": {"type": "STRING", "description": "Hujjat turi: pasport, faktura, shartnoma, chek, ariza, ma'lumotnoma, rasm va h.k."},
+        "title": {"type": "STRING", "description": "Qisqa sarlavha"},
+        "language": {"type": "STRING", "description": "Hujjatning asl tili"},
+        "summary": {"type": "STRING", "description": "3-6 gapli xulosa"},
+        "key_fields": {
+            "type": "ARRAY",
+            "description": "Asosiy maydonlar (ism, sana, raqam, summa, manzil ...)",
+            "items": {
+                "type": "OBJECT",
+                "properties": {"label": {"type": "STRING"}, "value": {"type": "STRING"}},
+                "required": ["label", "value"],
+            },
+        },
+        "entities": {
+            "type": "OBJECT",
+            "properties": {
+                "people": {"type": "ARRAY", "items": {"type": "STRING"}},
+                "organizations": {"type": "ARRAY", "items": {"type": "STRING"}},
+                "dates": {"type": "ARRAY", "items": {"type": "STRING"}},
+                "amounts": {"type": "ARRAY", "items": {"type": "STRING"}},
+                "locations": {"type": "ARRAY", "items": {"type": "STRING"}},
+                "ids": {"type": "ARRAY", "items": {"type": "STRING"}, "description": "Hujjat raqamlari, INN, telefon, email va h.k."},
+            },
+        },
+        "tables": {
+            "type": "ARRAY",
+            "description": "Hujjatdagi jadvallar (agar bo'lsa)",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "name": {"type": "STRING"},
+                    "headers": {"type": "ARRAY", "items": {"type": "STRING"}},
+                    "rows": {"type": "ARRAY", "items": {"type": "ARRAY", "items": {"type": "STRING"}}},
+                },
+            },
+        },
+        "extracted_text": {"type": "STRING", "description": "Hujjatdagi to'liq matn (OCR), asl tilida"},
+    },
+    "required": ["doc_type", "title", "summary", "key_fields", "extracted_text"],
+}
+
+
+def build_prompt() -> str:
+    return (
+        "Sen hujjatlardan ma'lumot ajratib oluvchi yordamchisan. Berilgan hujjat yoki rasmni diqqat bilan o'qi "
+        "va undagi asosiy ma'lumotlarni tuzilgan JSON ko'rinishida qaytar.\n"
+        f"- title, summary, doc_type va key_fields[].label maydonlarini {OUTPUT_LANGUAGE} tilida yoz.\n"
+        "- key_fields[].value, entities va extracted_text esa hujjatdagi asl ko'rinishida qolsin (tarjima qilma).\n"
+        "- Hech narsa o'ylab topma: hujjatda yo'q ma'lumotni qo'shma. O'qib bo'lmaydigan joyga [o'qilmadi] deb yoz.\n"
+        "- Sanalarni hujjatdagidek yoz; summalarni valyutasi bilan yoz.\n"
+        "- Agar rasm hujjat bo'lmasa (masalan, oddiy foto), unda nima tasvirlanganini summary'da tushuntir."
+    )
+
+
+def docx_to_text(content: bytes) -> str:
+    ns = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+    with zipfile.ZipFile(io.BytesIO(content)) as z:
+        xml = z.read("word/document.xml")
+    root = ElementTree.fromstring(xml)
+    paragraphs = []
+    for p in root.iter(f"{ns}p"):
+        text = "".join(t.text or "" for t in p.iter(f"{ns}t"))
+        if text.strip():
+            paragraphs.append(text)
+    return "\n".join(paragraphs)
+
+
+def xlsx_to_text(content: bytes) -> str:
+    ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    out = []
+    with zipfile.ZipFile(io.BytesIO(content)) as z:
+        shared = []
+        if "xl/sharedStrings.xml" in z.namelist():
+            for si in ElementTree.fromstring(z.read("xl/sharedStrings.xml")).iter(f"{ns}si"):
+                shared.append("".join(t.text or "" for t in si.iter(f"{ns}t")))
+        sheets = sorted(n for n in z.namelist() if re.match(r"xl/worksheets/sheet\d+\.xml$", n))
+        for name in sheets:
+            out.append(f"## {name.rsplit('/', 1)[-1]}")
+            for row in ElementTree.fromstring(z.read(name)).iter(f"{ns}row"):
+                cells = []
+                for c in row.iter(f"{ns}c"):
+                    v = c.find(f"{ns}v")
+                    val = v.text if v is not None else ""
+                    if c.get("t") == "s" and val:
+                        val = shared[int(val)]
+                    elif c.get("t") == "inlineStr":
+                        val = "".join(t.text or "" for t in c.iter(f"{ns}t"))
+                    cells.append(val or "")
+                if any(cells):
+                    out.append(" | ".join(cells))
+    return "\n".join(out)
+
+
+def gemini_extract(content: bytes, mime: str, file_name: str):
+    """Natija va aslida ishlatilgan model nomini qaytaradi."""
+    if not GEMINI_API_KEY:
+        raise AppError("GEMINI_API_KEY .env faylida ko'rsatilmagan.", 500)
+
+    if mime == DOCX_TYPE:
+        part = {"text": f"Hujjat matni ({file_name}):\n\n" + docx_to_text(content)}
+    elif mime == XLSX_TYPE:
+        part = {"text": f"Jadval matni ({file_name}):\n\n" + xlsx_to_text(content)}
+    elif mime in GEMINI_NATIVE_TYPES:
+        part = {"inline_data": {"mime_type": mime, "data": base64.b64encode(content).decode()}}
+    else:
+        raise AppError(f"Bu fayl turi qo'llab-quvvatlanmaydi: {mime}")
+
+    body = {
+        "contents": [{"role": "user", "parts": [part, {"text": build_prompt()}]}],
+        "generationConfig": {
+            "temperature": 0.1,
+            "responseMimeType": "application/json",
+            "responseSchema": EXTRACTION_SCHEMA,
+        },
+    }
+    # Model band bo'lsa (429/503) qayta urinamiz, keyin zaxira modellarga o'tamiz.
+    models = [GEMINI_MODEL] + [m for m in GEMINI_FALLBACK_MODELS if m != GEMINI_MODEL]
+    last_err = None
+    for model in models:
+        for attempt in range(2):
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+            try:
+                res = http_json("POST", url, {"x-goog-api-key": GEMINI_API_KEY}, body, timeout=300)
+                return parse_gemini(res), model
+            except AppError as e:
+                last_err = e
+                if e.upstream not in (429, 500, 503, 504):
+                    raise
+                time.sleep(2 * (attempt + 1))
+    raise last_err
+
+
+def parse_gemini(res: dict) -> dict:
+    try:
+        parts = res["candidates"][0]["content"]["parts"]
+        text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
+        return json.loads(text)
+    except (KeyError, IndexError, json.JSONDecodeError):
+        reason = (res.get("promptFeedback") or {}).get("blockReason") or json.dumps(res)[:400]
+        raise AppError(f"Gemini javobini o'qib bo'lmadi: {reason}", 502)
+
+
+# ----------------------------------------------------------- core actions
+def process_upload(payload: dict) -> dict:
+    require_supabase()
+    file_name = (payload.get("fileName") or "fayl").strip()[:200]
+    try:
+        content = base64.b64decode(payload.get("data") or "", validate=True)
+    except Exception:
+        raise AppError("Fayl ma'lumoti noto'g'ri (base64).")
+    if not content:
+        raise AppError("Fayl bo'sh.")
+    if len(content) > MAX_FILE_MB * 1024 * 1024:
+        raise AppError(f"Fayl hajmi {MAX_FILE_MB} MB dan oshmasligi kerak.")
+
+    mime = (payload.get("mimeType") or "").lower() or mimetypes.guess_type(file_name)[0] or ""
+    if mime == "image/jpg":
+        mime = "image/jpeg"
+    if mime in ("", "application/octet-stream"):
+        mime = mimetypes.guess_type(file_name)[0] or "application/octet-stream"
+
+    safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", file_name) or "fayl"
+    storage_path = f"{datetime.now(timezone.utc):%Y/%m/%d}/{uuid.uuid4().hex}_{safe_name}"
+
+    sb_upload(storage_path, content, mime)
+
+    row = {
+        "file_name": file_name,
+        "mime_type": mime,
+        "file_size": len(content),
+        "storage_path": storage_path,
+        "model": GEMINI_MODEL,
+    }
+    try:
+        result, used_model = gemini_extract(content, mime, file_name)
+        row["model"] = used_model
+        entities = result.get("entities") or {}
+        row.update(
+            status="done",
+            doc_type=result.get("doc_type"),
+            title=result.get("title"),
+            language=result.get("language"),
+            summary=result.get("summary"),
+            key_fields=result.get("key_fields") or [],
+            entities=entities,
+            tables=result.get("tables") or [],
+            extracted_text=result.get("extracted_text"),
+            raw_result=result,
+        )
+    except AppError as e:
+        row.update(status="error", error=str(e))
+
+    saved = sb_rest("POST", "", row, prefer="return=representation")
+    saved = saved[0] if isinstance(saved, list) and saved else row
+    if saved.get("status") == "error":
+        raise AppError(saved.get("error") or "Tahlil muvaffaqiyatsiz", 502)
+    return saved
+
+
+LIST_COLUMNS = "id,created_at,file_name,mime_type,file_size,doc_type,title,summary,status"
+
+
+def list_documents(q: str) -> list:
+    require_supabase()
+    params = [("select", LIST_COLUMNS), ("order", "created_at.desc"), ("limit", "200")]
+    q = re.sub(r"[,()*%]", " ", q or "").strip()
+    if q:
+        pat = f"*{q}*"
+        params.append(
+            ("or", f"(title.ilike.{pat},summary.ilike.{pat},file_name.ilike.{pat},doc_type.ilike.{pat},extracted_text.ilike.{pat})")
+        )
+    return sb_rest("GET", "?" + urllib.parse.urlencode(params)) or []
+
+
+def get_document(doc_id: str) -> dict:
+    require_supabase()
+    rows = sb_rest("GET", "?" + urllib.parse.urlencode([("id", f"eq.{doc_id}"), ("select", "*")]))
+    if not rows:
+        raise AppError("Hujjat topilmadi.", 404)
+    return rows[0]
+
+
+def delete_document(doc_id: str) -> None:
+    doc = get_document(doc_id)
+    if doc.get("storage_path"):
+        try:
+            sb_remove(doc["storage_path"])
+        except AppError:
+            pass
+    sb_rest("DELETE", "?" + urllib.parse.urlencode([("id", f"eq.{doc_id}")]))
+
+
+def stats() -> dict:
+    require_supabase()
+    rows = sb_rest("GET", "?" + urllib.parse.urlencode([("select", "doc_type,file_size,status")])) or []
+    by_type = {}
+    for r in rows:
+        k = r.get("doc_type") or "Noma'lum"
+        by_type[k] = by_type.get(k, 0) + 1
+    return {
+        "total": len(rows),
+        "total_bytes": sum(r.get("file_size") or 0 for r in rows),
+        "by_type": sorted(by_type.items(), key=lambda kv: -kv[1]),
+    }
+
+
+# ----------------------------------------------------------------- server
+UUID_RE = re.compile(r"^[0-9a-f-]{36}$")
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "HujjatTahlil/1.0"
+
+    def log_message(self, fmt, *args):
+        sys.stderr.write("[%s] %s\n" % (self.log_date_time_string(), fmt % args))
+
+    def send_json(self, data, status=200):
+        body = json.dumps(data, ensure_ascii=False, default=str).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def read_json(self):
+        length = int(self.headers.get("Content-Length") or 0)
+        limit = MAX_FILE_MB * 1024 * 1024 * 4 // 3 + 64 * 1024
+        if length > limit:
+            raise AppError(f"So'rov juda katta (maks. {MAX_FILE_MB} MB).", 413)
+        try:
+            return json.loads(self.rfile.read(length) or b"{}")
+        except json.JSONDecodeError:
+            raise AppError("JSON noto'g'ri.")
+
+    def route(self, method):
+        parsed = urllib.parse.urlparse(self.path)
+        path = parsed.path
+        query = urllib.parse.parse_qs(parsed.query)
+        try:
+            if method == "GET" and path == "/api/health":
+                return self.send_json({
+                    "gemini": bool(GEMINI_API_KEY),
+                    "supabase": bool(SUPABASE_URL and SUPABASE_KEY),
+                    "model": GEMINI_MODEL,
+                    "max_mb": MAX_FILE_MB,
+                })
+            if method == "GET" and path == "/api/stats":
+                return self.send_json(stats())
+            if method == "GET" and path == "/api/documents":
+                return self.send_json(list_documents(query.get("q", [""])[0]))
+            if method == "POST" and path == "/api/documents":
+                return self.send_json(process_upload(self.read_json()), 201)
+
+            m = re.match(r"^/api/documents/([^/]+)(/file)?$", path)
+            if m:
+                doc_id, is_file = m.group(1), bool(m.group(2))
+                if not UUID_RE.match(doc_id):
+                    raise AppError("Noto'g'ri ID.", 400)
+                if method == "GET" and is_file:
+                    doc = get_document(doc_id)
+                    return self.send_json({"url": sb_signed_url(doc["storage_path"])})
+                if method == "GET":
+                    return self.send_json(get_document(doc_id))
+                if method == "DELETE":
+                    delete_document(doc_id)
+                    return self.send_json({"ok": True})
+
+            if method == "GET":
+                return self.serve_static(path)
+            raise AppError("Topilmadi.", 404)
+        except AppError as e:
+            self.send_json({"error": str(e)}, e.status)
+        except Exception as e:  # noqa: BLE001
+            self.log_message("Kutilmagan xato: %r", e)
+            self.send_json({"error": f"Server xatosi: {e}"}, 500)
+
+    def serve_static(self, path):
+        rel = "index.html" if path in ("", "/") else path.lstrip("/")
+        target = (STATIC_DIR / rel).resolve()
+        if STATIC_DIR not in target.parents and target != STATIC_DIR or not target.is_file():
+            raise AppError("Topilmadi.", 404)
+        body = target.read_bytes()
+        ctype = mimetypes.guess_type(str(target))[0] or "application/octet-stream"
+        if ctype.startswith("text/") or ctype == "application/javascript":
+            ctype += "; charset=utf-8"
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        self.route("GET")
+
+    def do_POST(self):
+        self.route("POST")
+
+    def do_DELETE(self):
+        self.route("DELETE")
+
+
+def main():
+    print(f"Gemini model: {GEMINI_MODEL}  | kalit: {'bor' if GEMINI_API_KEY else 'YO‘Q'}")
+    print(f"Supabase: {SUPABASE_URL or 'SOZLANMAGAN'}")
+    print(f"Ochish: http://localhost:{PORT}")
+    ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
+
+
+if __name__ == "__main__":
+    main()
